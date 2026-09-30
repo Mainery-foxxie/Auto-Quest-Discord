@@ -19,6 +19,113 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional, List
+import unicodedata
+
+# ── Windows terminal / font fix ────────────────────────────────────────────────
+# Box-drawing (┌─┐│) looks broken in your screenshot when:
+#  1) console encoding is not UTF-8 (cp1252), or
+#  2) font has no glyphs for box-drawing (old Lucida Console / Raster Fonts).
+# Fix: enable VT + UTF-8 on Windows, and auto-fallback to ASCII (+-|) if needed.
+# For best look use: Windows Terminal + font "Cascadia Mono" / "JetBrainsMono Nerd Font",
+# then run:  chcp 65001  +  python -X utf8 main.py
+def _init_windows_console():
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        # 65001 = UTF-8 codepage
+        kernel32.SetConsoleOutputCP(65001)
+        kernel32.SetConsoleCP(65001)
+        # ENABLE_VIRTUAL_TERMINAL_PROCESSING (0x0004) + others
+        for handle_id in (-11, -10, -12):  # STDOUT, STDIN, STDERR
+            h = kernel32.GetStdHandle(handle_id)
+            mode = ctypes.c_ulong(0)
+            if kernel32.GetConsoleMode(h, ctypes.byref(mode)):
+                kernel32.SetConsoleMode(h, mode.value | 0x0004)
+    except Exception:
+        pass
+    # reconfigure stdio to utf-8 if possible (py3.7+)
+    for s in (sys.stdout, sys.stdin, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    try:
+        os.system("")  # enables VT on Win10+
+    except Exception:
+        pass
+
+_init_windows_console()
+
+def _supports_unicode_box() -> bool:
+    # explicit override: set VELOCITY_ASCII=1 to force ASCII, =0 to force Unicode
+    env = os.environ.get("VELOCITY_ASCII", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return False
+    if env in ("0", "false", "no", "off"):
+        return True
+    enc = (sys.stdout.encoding or "").lower().replace("-", "")
+    if "utf8" not in enc and "utf" not in enc:
+        return False
+    # old conhost without WT often reports utf-8 but still lacks glyphs;
+    # allow WT / VSCode / new terminal to use unicode, fallback otherwise
+    if os.name == "nt":
+        if os.environ.get("WT_SESSION") or os.environ.get("VSCODE_INJECTION"):
+            return True
+        # try encoding the corners — cp1252 etc. will fail
+        try:
+            "┌─┐│└┘".encode(sys.stdout.encoding or "ascii")
+        except Exception:
+            return False
+    return True
+
+USE_UNICODE = _supports_unicode_box()
+
+# Box chars (unicode) or ASCII fallback (any font can draw this)
+if USE_UNICODE:
+    BOX_H, BOX_V = "─", "│"
+    BOX_TL, BOX_TR, BOX_BL, BOX_BR = "┌", "┐", "└", "┘"
+    BOX_LT, BOX_RT, BOX_TT, BOX_BT, BOX_CR = "├", "┤", "┬", "┴", "┼"
+else:
+    BOX_H, BOX_V = "-", "|"
+    BOX_TL = BOX_TR = BOX_BL = BOX_BR = "+"
+    BOX_LT = BOX_RT = BOX_TT = BOX_BT = BOX_CR = "+"
+
+def _vis_len(s: str) -> int:
+    """Visible width: strip ANSI, count East-Asian wide chars as 2."""
+    s = re.sub(r'\033\[[^m]*m', '', s)
+    w = 0
+    for ch in s:
+        w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return w
+
+def _cut(s: str, width: int) -> str:
+    """Cut string to visible width (ASCII-safe, keeps ANSI out)."""
+    if _vis_len(s) <= width:
+        return s
+    out, w = "", 0
+    for ch in s:
+        cw = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if w + cw > width - 1:
+            break
+        out += ch
+        w += cw
+    return out + ("…" if USE_UNICODE else ".")
+
+# Status / icon set — ASCII when font can't do unicode (fixes ⏸✓▶ gaps)
+if USE_UNICODE:
+    ICO_OK, ICO_RUN, ICO_PAUSE = "✓", "▶", "⏸"
+    ICO_ERR, ICO_QUEUE, ICO_SKIP = "✗", "○", "—"
+    SPIN_CHARS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+    DOT = "…"
+    DASH = "—"
+else:
+    ICO_OK, ICO_RUN, ICO_PAUSE = "v", ">", "||"
+    ICO_ERR, ICO_QUEUE, ICO_SKIP = "x", "o", "-"
+    SPIN_CHARS = "|/-\\"
+    DOT = "..."
+    DASH = "-"
 
 # ── Configuration ──────────────────────────────────────────────────────────────
 CONFIG_FILE = "config.json"
@@ -70,7 +177,7 @@ class A:
     NORM  = "\033[?1049l" if _TTY else ""
 
 # ── Banner ─────────────────────────────────────────────────────────────────────
-BANNER_TEXT = "⚡ VELOCITY X"
+BANNER_TEXT = "⚡ VELOCITY X" if USE_UNICODE else "* VELOCITY X"
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  QuestState – shared across threads
@@ -83,7 +190,7 @@ class QuestState:
     seconds_done:   float
     enrolled_ts:    float
     name:           str
-    reward:         str   = "—"
+    reward:         str   = field(default="")  # set to DASH in __post_init__ (font-safe)
     completed:      bool  = False
     status:         str   = "queued"
     paused:         bool  = False  # <--- Tambahan status pause
@@ -91,6 +198,10 @@ class QuestState:
     lock:           threading.Lock = field(
         default_factory=threading.Lock, repr=False, compare=False
     )
+
+    def __post_init__(self):
+        if not self.reward:
+            self.reward = DASH
 
     def advance(self, value: float):
         with self.lock:
@@ -141,8 +252,8 @@ class Dashboard:
         self._lock        = threading.Lock()
         self._rows: List[QuestState] = []
         self._logs        = deque(maxlen=200)
-        self._username    = "—"
-        self._user_id     = "—"
+        self._username    = DASH
+        self._user_id     = DASH
         self._status_msg  = "INITIALIZING..."
         self._status_ok   = False
         self._next_scan   = 0.0
@@ -226,19 +337,37 @@ class Dashboard:
             except Exception:
                 pass
 
-    # ── Drawing helpers ────────────────────────────────────────────────    
+    # ── Drawing helpers (font-safe, no overflow) ──────────────────────────
     @staticmethod
     def _tw() -> int:
-        return shutil.get_terminal_size((100, 30)).columns
+        try:
+            tw = shutil.get_terminal_size((100, 30)).columns
+        except Exception:
+            tw = 100
+        return max(60, min(tw, 200))
 
     @staticmethod
     def _th() -> int:
-        return shutil.get_terminal_size((100, 30)).lines
+        try:
+            return shutil.get_terminal_size((100, 30)).lines
+        except Exception:
+            return 30
+
+    def _cell(self, text: str, width: int) -> str:
+        # pad/truncate by *visible* width so CJK/emoji don't break borders
+        t = _cut(text, width)
+        pad = max(0, width - _vis_len(t))
+        return t + (" " * pad)
 
     def _line(self, txt: str = "", fill: str = " ") -> str:
-        tw    = self._tw()
-        plain = re.sub(r'\033\[[^m]*m', '', txt)
-        pad   = max(0, tw - len(plain))
+        tw = self._tw()
+        # truncate first (prevents wrap = the broken look in screenshot)
+        vis = _vis_len(txt)
+        if vis > tw:
+            # crude but safe: cut plain chars
+            txt = _cut(re.sub(r'\033\[[^m]*m', '', txt), tw)
+            vis = _vis_len(txt)
+        pad = max(0, tw - vis)
         return txt + fill * pad + A.ELINE
 
     def _render(self):
@@ -258,11 +387,17 @@ class Dashboard:
         out: List[str] = []
         W = lambda t="", f=" ": self._line(t, f)
 
-        SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        SPIN = SPIN_CHARS
+        H, V = BOX_H, BOX_V
+        TL, TR, BL, BR = BOX_TL, BOX_TR, BOX_BL, BOX_BR
+        LT, RT, TT, BT, CR = BOX_LT, BOX_RT, BOX_TT, BOX_BT, BOX_CR
 
-        # ── Header bar ────────────────────────────────────────────────────
+        # ── Header bar ──
         scol   = A.GRN if sok else A.YLW
-        sicon  = "☑" if sok else "☐"
+        if USE_UNICODE:
+            sicon = "☑" if sok else "☐"
+        else:
+            sicon = "[OK]" if sok else "[..]"
         elapsed = int(time.time() - self._start_ts)
         h, rem  = divmod(elapsed, 3600)
         m, s    = divmod(rem, 60)
@@ -275,83 +410,96 @@ class Dashboard:
         status = f"  {scol}{sicon} {smsg}{A.RST}{A.DIM}{eta}{A.RST}"
         right  = f"{A.DIM}{uname}  {uid}  up {uptime} {A.RST}"
 
-        plain_left  = re.sub(r'\033\[[^m]*m', '', brand + status)
-        plain_right = re.sub(r'\033\[[^m]*m', '', right)
-        gap = max(1, tw - len(plain_left) - len(plain_right))
+        gap = max(1, tw - _vis_len(brand + status) - _vis_len(right))
         out.append(W(f"{brand}{status}{' ' * gap}{right}"))
-        out.append(W(f"{A.DIM}{'─' * tw}{A.RST}"))
+        out.append(W(f"{A.DIM}{H * tw}{A.RST}"))
 
-        # ── Quest table ───────────────────────────────────────────────────
+        # ── Quest table (FIX: total width == tw, was tw+4 -> wrap/broken) ──
         NO_W   = 3
         TIME_W = 9
         STAT_W = 11
         REW_W  = min(22, max(10, tw // 5))
-        NAME_W = max(10, tw - NO_W - REW_W - TIME_W - STAT_W - 6)
+        # borders + padding: each col costs width+2 + 1 sep; +2 for ends
+        # total = NO+NAME+REW+TIME+STAT + (5 cols * 2 pad) + 6 seps = sum + 16
+        NAME_W = tw - NO_W - REW_W - TIME_W - STAT_W - 16
+        NAME_W = max(12, NAME_W)
+        # if terminal tiny, shrink reward first
+        while NO_W + NAME_W + REW_W + TIME_W + STAT_W + 16 > tw and REW_W > 10:
+            REW_W -= 1
+            NAME_W = tw - NO_W - REW_W - TIME_W - STAT_W - 16
+
+        def _bline(l, m, r, fill=H):
+            return (
+                f"{A.DIM}{l}{fill* (NO_W+2)}{m}{fill*(NAME_W+2)}"
+                f"{m}{fill*(REW_W+2)}{m}{fill*(TIME_W+2)}{m}{fill*(STAT_W+2)}{r}{A.RST}"
+            )
+
+        top = _bline(TL, TT, TR)
+        sep = _bline(LT, CR, RT)
+        bot = _bline(BL, BT, BR)
 
         hdr = (
-            f"{A.DIM}│{A.RST}{A.BOLD}{A.WHT}{'#':>{NO_W}}{A.RST}{A.DIM}│{A.RST}"
-            f"{A.WHT} {'Quest':<{NAME_W}}{A.RST}{A.DIM}│{A.RST}"
-            f"{A.WHT} {'Reward':<{REW_W}}{A.RST}{A.DIM}│{A.RST}"
-            f"{A.WHT} {'Time Left':<{TIME_W}}{A.RST}{A.DIM}│{A.RST}"
-            f"{A.WHT} {'Status':<{STAT_W}}{A.RST}{A.DIM}│{A.RST}"
+            f"{A.DIM}{V}{A.RST}{A.BOLD}{A.WHT}{'#':>{NO_W}} {A.RST}{A.DIM}{V}{A.RST}"
+            f"{A.WHT} {self._cell('Quest', NAME_W)} {A.RST}{A.DIM}{V}{A.RST}"
+            f"{A.WHT} {self._cell('Reward', REW_W)} {A.RST}{A.DIM}{V}{A.RST}"
+            f"{A.WHT} {self._cell('Time Left', TIME_W)} {A.RST}{A.DIM}{V}{A.RST}"
+            f"{A.WHT} {self._cell('Status', STAT_W)} {A.RST}{A.DIM}{V}{A.RST}"
         )
-        top = f"{A.DIM}┌{'─'*NO_W}┬{'─'*(NAME_W+1)}┬{'─'*(REW_W+1)}┬{'─'*(TIME_W+1)}┬{'─'*(STAT_W+1)}┐{A.RST}"
-        sep = f"{A.DIM}├{'─'*NO_W}┼{'─'*(NAME_W+1)}┼{'─'*(REW_W+1)}┼{'─'*(TIME_W+1)}┼{'─'*(STAT_W+1)}┤{A.RST}"
-        bot = f"{A.DIM}└{'─'*NO_W}┴{'─'*(NAME_W+1)}┴{'─'*(REW_W+1)}┴{'─'*(TIME_W+1)}┴{'─'*(STAT_W+1)}┘{A.RST}"
 
         out.append(W(top))
         out.append(W(hdr))
 
         if not rows:
             out.append(W(sep))
+            wait_txt = "Waiting for quests..." if USE_UNICODE else "Waiting for quests..."
             out.append(W(
-                f"{A.DIM}│{'':>{NO_W}}│{A.RST}"
-                f" {A.DIM}{'Waiting for quests...':<{NAME_W}}{A.RST}{A.DIM}│{A.RST}"
-                f" {'':>{REW_W}}{A.DIM}│ {'':>{TIME_W}}│ {'':>{STAT_W}}│{A.RST}"
+                f"{A.DIM}{V}{'':>{NO_W}} {V}{A.RST}"
+                f" {A.DIM}{self._cell(wait_txt, NAME_W)}{A.RST}{A.DIM}{V}{A.RST}"
+                f" {self._cell('', REW_W)}{V} {self._cell('', TIME_W)}{V} {self._cell('', STAT_W)}{V}{A.RST}"
             ))
         else:
             for i, st in enumerate(rows, 1):
                 out.append(W(sep))
-                name_d = (st.name[:NAME_W-1] + "…") if len(st.name) > NAME_W else st.name
-                rew_d  = (st.reward[:REW_W-1] + "…") if len(st.reward) > REW_W else st.reward
+                name_d = _cut(st.name, NAME_W)
+                rew_d  = _cut(st.reward, REW_W)
 
                 if st.completed:
-                    tl_col, tl_str = A.GRN, "✓ DONE"
-                    st_col, st_str = A.GRN, "✓ Done"
+                    tl_col, tl_str = A.GRN, f"{ICO_OK} DONE"
+                    st_col, st_str = A.GRN, f"{ICO_OK} Done"
                 elif st.paused:
-                    tl_col, tl_str = A.YLW, "⏸ PAUSED"
-                    st_col, st_str = A.YLW, "⏸ Paused"
+                    tl_col, tl_str = A.YLW, f"{ICO_PAUSE} PAUSED"[:TIME_W]
+                    st_col, st_str = A.YLW, f"{ICO_PAUSE} Paused"[:STAT_W]
                 elif st.status == "running":
                     mm, ss = divmod(int(st.remaining), 60)
                     sp     = SPIN[spin % len(SPIN)]
                     tl_col, tl_str = A.YLW, f"{sp} {mm:02d}:{ss:02d}"
-                    st_col, st_str = A.YLW, f"▶ {st.task_type[:STAT_W-3]}"
+                    st_col, st_str = A.YLW, f"{ICO_RUN} {st.task_type[:STAT_W-2]}"
                 elif st.status == "error":
-                    tl_col, tl_str = A.RED, "✗ ERROR"
-                    st_col, st_str = A.RED, "✗ Error"
+                    tl_col, tl_str = A.RED, f"{ICO_ERR} ERROR"
+                    st_col, st_str = A.RED, f"{ICO_ERR} Error"
                 elif st.status == "skipped":
-                    tl_col, tl_str = A.DIM, "— SKIP"
-                    st_col, st_str = A.DIM, "— Skip"
+                    tl_col, tl_str = A.DIM, f"{ICO_SKIP} SKIP"
+                    st_col, st_str = A.DIM, f"{ICO_SKIP} Skip"
                 else:
                     tl_col, tl_str = A.DIM, "queued"
-                    st_col, st_str = A.DIM, "○ Queued"
+                    st_col, st_str = A.DIM, f"{ICO_QUEUE} Queued"
 
                 out.append(W(
-                    f"{A.DIM}│{A.RST}{A.DIM}{i:>{NO_W}}{A.RST}{A.DIM}│{A.RST}"
-                    f" {A.CYN}{name_d:<{NAME_W}}{A.RST}{A.DIM}│{A.RST}"
-                    f" {A.MAG}{rew_d:<{REW_W}}{A.RST}{A.DIM}│{A.RST}"
-                    f" {tl_col}{tl_str:<{TIME_W}}{A.RST}{A.DIM}│{A.RST}"
-                    f" {st_col}{st_str:<{STAT_W}}{A.RST}{A.DIM}│{A.RST}"
+                    f"{A.DIM}{V}{A.RST}{A.DIM}{i:>{NO_W}} {A.RST}{A.DIM}{V}{A.RST}"
+                    f" {A.CYN}{self._cell(name_d, NAME_W)}{A.RST}{A.DIM}{V}{A.RST}"
+                    f" {A.MAG}{self._cell(rew_d, REW_W)}{A.RST}{A.DIM}{V}{A.RST}"
+                    f" {tl_col}{self._cell(tl_str, TIME_W)}{A.RST}{A.DIM}{V}{A.RST}"
+                    f" {st_col}{self._cell(st_str, STAT_W)}{A.RST}{A.DIM}{V}{A.RST}"
                 ))
 
         out.append(W(bot))
 
-        # ── Log panel (fills remaining terminal height) ────────────────────
+        # ── Log panel ──
         fixed_rows = len(out) + 3
         avail_logs = max(2, th - fixed_rows)
         show_logs  = min(avail_logs, LOG_LINES)
 
-        out.append(W(f"{A.DIM}{'─' * tw}{A.RST}"))
+        out.append(W(f"{A.DIM}{H * tw}{A.RST}"))
 
         level_fmt = {
             "ok":       (A.GRN, "OK  "),
@@ -368,15 +516,18 @@ class Dashboard:
             out.append(W(
                 f" {A.DIM}{entry.ts}{A.RST} "
                 f"{col}{lbl}{A.RST} "
-                f"{entry.msg[:msg_w]}"
+                f"{_cut(entry.msg, msg_w)}"
             ))
         for _ in range(show_logs - len(visible_logs)):
             out.append(W())
 
-        out.append(W(f"{A.DIM}{'─' * tw}{A.RST}"))
-        out.append(W(f" {A.YLW}[Type Quest number & Enter to Pause/Play] {A.DIM}| Ctrl+C to stop{A.RST}"))
+        out.append(W(f"{A.DIM}{H * tw}{A.RST}"))
+        if USE_UNICODE:
+            out.append(W(f" {A.YLW}[Type Quest number & Enter to Pause/Play] {A.DIM}| Ctrl+C to stop{A.RST}"))
+        else:
+            out.append(W(f" {A.YLW}[Type Quest number + Enter = Pause/Play] {A.DIM}| Ctrl+C to stop{A.RST}"))
 
-        sys.stdout.write(A.HOME + "\n".join(out))
+        sys.stdout.write(A.HOME + "\n".join(out) + "\033[J")
         sys.stdout.flush()
 
 
@@ -432,12 +583,25 @@ VIDEO_TASKS       = {"WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "WATCH_VIDEO_ON_DES
 # ─────────────────────────────────────────────────────────────────────────────
 #  Logging
 # ─────────────────────────────────────────────────────────────────────────────
+def _sanitize_for_font(s: str) -> str:
+    if USE_UNICODE:
+        return s
+    # ASCII fallback: replace glyphs that Raster/Lucida can't draw
+    return (
+        s.replace("—", "-").replace("…", "...").replace("⚡", "*")
+        .replace("✓", "v").replace("✗", "x").replace("▶", ">")
+        .replace("⏸", "||").replace("○", "o").replace("⚠", "!")
+        .replace("✅", "[OK]").replace("⏳", "[..]").replace("↳", "->")
+        .replace("•", "-").replace("☑", "[OK]").replace("☐", "[..]")
+    )
+
 def log(msg: str, level: str = "info", account: str = ""):
     if level == "debug" and not DEBUG:
         return
     if level == "progress" and not LOG_PROGRESS:
         return
     clean = re.sub(r'\033\[[^m]*m', '', msg)
+    clean = _sanitize_for_font(clean)
     ts = datetime.now().strftime("%H:%M:%S")
     prefix = f"[{account}] " if account else ""
     if _dash:
@@ -770,9 +934,9 @@ def get_quest_reward(quest: dict) -> str:
 
     hit = _walk_for_reward(rc) or _walk_for_reward(cfg)
     if hit and len(hit) < 80:
-        return hit
+        return _sanitize_for_font(hit)
 
-    return "—"
+    return DASH
 
 def get_expires_at(quest: dict) -> Optional[str]:
     cfg = quest.get("config", {})
@@ -1191,7 +1355,7 @@ class QuestAutocompleter:
                             elif h < 6: expiry_note = f" ⚠ {h:.1f}h left"
                         except Exception:
                             pass
-                    rew_note = f" [{reward}]" if reward != "—" else ""
+                    rew_note = f" [{reward}]" if reward != DASH and reward != "—" else ""
                     log(f"  {mark} {name}{rew_note} [{tt or '?'}]{expiry_note}", "info", account=self.account)
 
                 quests     = self.auto_accept(quests)
