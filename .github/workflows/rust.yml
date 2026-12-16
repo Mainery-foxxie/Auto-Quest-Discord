@@ -1,0 +1,20 @@
+name: Rust checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path rust/app/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path rust/app/Cargo.toml --locked

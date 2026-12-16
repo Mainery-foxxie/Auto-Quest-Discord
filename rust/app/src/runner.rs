@@ -1,0 +1,930 @@
+use std::{
+    collections::{HashMap, HashSet},
+    io::{BufRead, IsTerminal, Write},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
+
+use chrono::Utc;
+use reqwest::{Method, Url};
+use serde_json::{Value, json};
+use tokio::{
+    sync::{Mutex, mpsc},
+    task::JoinSet,
+    time::{Instant, MissedTickBehavior},
+};
+
+use crate::{
+    api::{Api, Outcome},
+    config::Config,
+    quest::{Quest, TaskKind, parse_quest},
+};
+
+pub struct View {
+    pub account: String,
+    pub quest: Quest,
+    pub status: String,
+    pub paused: bool,
+}
+
+pub type Views = Arc<Mutex<Vec<View>>>;
+
+#[derive(Clone)]
+struct Worker {
+    row: usize,
+    next: Instant,
+    enrolled: bool,
+    stream_key: String,
+}
+
+type JobResult = (String, Quest, Worker, Result<(String, Duration), String>);
+
+pub fn log(account: &str, message: &str) {
+    println!("{} [{account}] {message}", Utc::now().format("%H:%M:%S"));
+}
+
+pub async fn run(config: Config, once: bool) -> Result<(), String> {
+    let build = crate::api::build_number().await;
+    let config = Arc::new(config);
+    let views: Views = Arc::new(Mutex::new(Vec::new()));
+    let mut accounts = JoinSet::new();
+    for index in 0..config.accounts.len() {
+        let (config, views) = (config.clone(), views.clone());
+        accounts.spawn(async move {
+            let api = Api::with_identity(&config.accounts[index], build).await?;
+            run_account(api, config, views, index, once).await
+        });
+    }
+    let (input_tx, mut input_rx) = mpsc::channel(16);
+    let interactive = !once && std::io::stdin().is_terminal();
+    if interactive {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if input_tx.blocking_send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut display = tokio::time::interval(Duration::from_secs(5));
+    display.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut input_open = interactive;
+    let mut failures = Vec::new();
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            result = accounts.join_next() => {
+                match result {
+                    Some(Ok(Err(error))) => { log("ERROR", &error); failures.push(error); }
+                    Some(Err(_)) => failures.push("Account worker stopped unexpectedly".into()),
+                    _ => {}
+                }
+                if accounts.is_empty() { break; }
+            }
+            line = input_rx.recv(), if input_open => {
+                if let Some(line) = line { handle_input(&line, &views).await; }
+                else { input_open = false; }
+            }
+            _ = display.tick(), if interactive => show(&views).await,
+        }
+    }
+    accounts.abort_all();
+    while accounts.join_next().await.is_some() {}
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} account(s) failed; see status above",
+            failures.len()
+        ))
+    }
+}
+
+async fn run_account(
+    api: Api,
+    config: Arc<Config>,
+    views: Views,
+    index: usize,
+    once: bool,
+) -> Result<(), String> {
+    let label = format!("Account {}", index + 1);
+    let mut account_name = label.clone();
+    let mut logged_in = false;
+    let mut workers: HashMap<String, Worker> = HashMap::new();
+    let api = Arc::new(api);
+    let mut jobs: JoinSet<JobResult> = JoinSet::new();
+    let mut scan = tokio::time::interval(config.poll_interval);
+    scan.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    log(
+        &label,
+        &format!(
+            "Scanning every {}s; API cooldowns are deferred",
+            config.poll_interval.as_secs_f64()
+        ),
+    );
+    loop {
+        tokio::select! {
+            _ = scan.tick() => {
+                if !logged_in {
+                    match api.request(Method::GET, "/users/@me", None).await {
+                        Ok(Outcome::Data(user)) => {
+                            account_name = user["username"].as_str().unwrap_or(&label).to_owned();
+                            logged_in = true;
+                            log(&account_name, "Connected");
+                        }
+                        Ok(Outcome::Deferred(delay)) => log(&label, &format!("Login deferred for {:.1}s", delay.as_secs_f64())),
+                        Ok(Outcome::Rejected(401 | 403)) => return Err(format!("{label}: login rejected; update the token")),
+                        Ok(Outcome::Rejected(status)) => log(&label, &format!("Login HTTP {status}; retry next scan")),
+                        Err(error) => log(&label, &error),
+                    }
+                }
+                let scanned = if logged_in {
+                    scan_quests(&api, &config, &views, &label, &account_name, &mut workers).await?
+                } else { false };
+                if once { return if scanned { Ok(()) } else { Err(format!("{label}: one-time scan did not succeed")) }; }
+            }
+            result = jobs.join_next(), if !jobs.is_empty() => {
+                let (qid, quest, updated, result) = result.ok_or("Quest job disappeared")?.map_err(|_| "Quest worker stopped unexpectedly")?;
+                let (status, delay) = result?;
+                if let Some(worker) = workers.get_mut(&qid) {
+                    let mut rows = views.lock().await;
+                    let row = &mut rows[worker.row];
+                    if row.quest.task != quest.task { continue; }
+                    let newly_enrolled = worker.enrolled && !updated.enrolled;
+                    worker.enrolled |= updated.enrolled;
+                    worker.next = if newly_enrolled { Instant::now() } else { Instant::now().checked_add(delay).unwrap_or_else(Instant::now) };
+                    row.quest.progress = row.quest.progress.max(quest.progress);
+                    row.quest.completed |= quest.completed;
+                    row.quest.enrolled_at = row.quest.enrolled_at.or(quest.enrolled_at);
+                    if row.status != "unavailable" { row.status = if row.quest.completed { "done".into() } else { status }; }
+                }
+            }
+            _ = tick.tick(), if logged_in && !once && jobs.is_empty() => {
+                let mut due: Vec<_> = workers.iter().collect();
+                due.sort_by_key(|(_, w)| w.next);
+                for (qid, worker) in due {
+                    if worker.next > Instant::now() { continue; }
+                    let (mut quest, paused) = {
+                        let rows = views.lock().await;
+                        let row = &rows[worker.row];
+                        (row.quest.clone(), row.paused || row.status == "unavailable" || row.status.starts_with("restricted"))
+                    };
+                    if paused || quest.completed || !quest.active(Utc::now()) { continue; }
+                    let (api,config,account,qid,mut worker) = (api.clone(),config.clone(),account_name.clone(),qid.clone(),worker.clone());
+                    jobs.spawn(async move {
+                        let result = progress(&api, &config, &account, &mut quest, &mut worker).await;
+                        (qid,quest,worker,result)
+                    });
+                    break;
+                }
+            }
+        }
+    }
+}
+
+async fn scan_quests(
+    api: &Api,
+    config: &Config,
+    views: &Views,
+    label: &str,
+    name: &str,
+    workers: &mut HashMap<String, Worker>,
+) -> Result<bool, String> {
+    let body = match api.request(Method::GET, "/quests/@me", None).await {
+        Ok(Outcome::Data(body)) => body,
+        Ok(Outcome::Deferred(delay)) => {
+            log(
+                name,
+                &format!("Scan deferred for {:.1}s", delay.as_secs_f64()),
+            );
+            return Ok(false);
+        }
+        Ok(Outcome::Rejected(401 | 403)) => {
+            verify_login(api, label).await?;
+            log(
+                name,
+                "Quest scan rejected; login remains valid, retry next scan",
+            );
+            return Ok(false);
+        }
+        Ok(Outcome::Rejected(status)) => {
+            log(name, &format!("Quest scan HTTP {status}"));
+            return Ok(false);
+        }
+        Err(error) => {
+            log(name, &error);
+            return Ok(false);
+        }
+    };
+    let Some(raw_quests) = body
+        .as_array()
+        .or_else(|| body.get("quests").and_then(Value::as_array))
+    else {
+        log(name, "Quest response has no quest list");
+        return Ok(false);
+    };
+    let blocked = body
+        .get("quest_enrollment_blocked_until")
+        .and_then(Value::as_str)
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+        .is_some_and(|until| until > Utc::now());
+    if blocked {
+        log(
+            name,
+            "Enrollment is blocked by Discord; existing tasks continue",
+        );
+    }
+    let mut seen = HashSet::new();
+    for raw in raw_quests {
+        let Some(quest) = parse_quest(raw.clone()) else {
+            continue;
+        };
+        let qid = quest.id.clone();
+        seen.insert(quest.id.clone());
+        let current = if let Some(worker) = workers.get(&quest.id) {
+            worker.row
+        } else {
+            let mut rows = views.lock().await;
+            let row = rows.len();
+            rows.push(View {
+                account: name.into(),
+                quest: quest.clone(),
+                status: "queued".into(),
+                paused: false,
+            });
+            workers.insert(
+                quest.id.clone(),
+                Worker {
+                    row,
+                    next: Instant::now(),
+                    enrolled: quest.enrolled(),
+                    stream_key: format!(
+                        "call:{}:1",
+                        rand::random_range(100_000_000_000_000_000_u64..999_999_999_999_999_999)
+                    ),
+                },
+            );
+            row
+        };
+        let mut rows = views.lock().await;
+        let row = &mut rows[current];
+        if row.status == "unavailable" {
+            row.status = "queued".into();
+        }
+        // Keep enrollment/progress learned after the last scan until Discord catches up.
+        let mut fresh = quest;
+        fresh.progress = fresh.progress.max(row.quest.progress);
+        fresh.completed |= row.quest.completed;
+        fresh.enrolled_at = fresh.enrolled_at.or(row.quest.enrolled_at);
+        row.quest = fresh;
+        let active = row.quest.active(Utc::now());
+        if row.quest.completed {
+            row.status = "done".into();
+        } else if !active {
+            row.status = "expired".into();
+        } else if blocked && !row.quest.enrolled() {
+            row.status = "enrollment blocked".into();
+        }
+        let enrolled = row.quest.enrolled();
+        drop(rows);
+        if let Some(worker) = workers.get_mut(&qid) {
+            if enrolled && !worker.enrolled {
+                worker.next = Instant::now();
+            }
+            worker.enrolled |= enrolled;
+            if blocked && !worker.enrolled {
+                worker.next = Instant::now() + config.poll_interval;
+            }
+        }
+    }
+    let mut rows = views.lock().await;
+    for (qid, worker) in workers.iter() {
+        if !seen.contains(qid) {
+            rows[worker.row].status = "unavailable".into();
+        }
+    }
+    log(name, &format!("Found {} quests", raw_quests.len()));
+    Ok(true)
+}
+
+async fn progress(
+    api: &Api,
+    config: &Config,
+    account: &str,
+    quest: &mut Quest,
+    worker: &mut Worker,
+) -> Result<(String, Duration), String> {
+    let cadence = if quest.kind() == TaskKind::Video {
+        Duration::from_secs(1)
+    } else {
+        config.heartbeat_interval
+    };
+    if quest.kind() == TaskKind::Unsupported {
+        return Ok((format!("unsupported: {}", quest.task), config.poll_interval));
+    }
+    if !worker.enrolled {
+        if !config.auto_accept {
+            return Ok(("not enrolled".into(), config.poll_interval));
+        }
+        let body = json!({"location":11,"is_targeted":false,"metadata_raw":null,"metadata_sealed":null,
+            "traffic_metadata_raw":quest.raw.get("traffic_metadata_raw"), "traffic_metadata_sealed":quest.raw.get("traffic_metadata_sealed")});
+        match api
+            .request(
+                Method::POST,
+                &format!("/quests/{}/enroll", quest.id),
+                Some(&body),
+            )
+            .await
+        {
+            Ok(Outcome::Data(status)) => {
+                worker.enrolled = true;
+                quest.enrolled_at = Some(Utc::now());
+                quest.refresh_progress(&status);
+                log(account, &format!("Enrolled: {}", quest.name));
+            }
+            result => {
+                return request_result(api, result, account, quest, config.poll_interval).await;
+            }
+        }
+    }
+    let (path, body) = match quest.kind() {
+        TaskKind::Video => {
+            let elapsed = quest
+                .enrolled_at
+                .map(|at| (Utc::now() - at).num_milliseconds() as f64 / 1000.0)
+                .unwrap_or(0.0);
+            if elapsed + 10.0 - quest.progress < 7.0 {
+                return Ok(("running".into(), cadence));
+            }
+            (
+                format!("/quests/{}/video-progress", quest.id),
+                json!({"timestamp":quest.target.min(quest.progress + 7.0)}),
+            )
+        }
+        TaskKind::Heartbeat => (
+            format!("/quests/{}/heartbeat", quest.id),
+            json!({"stream_key":worker.stream_key,"terminal":false}),
+        ),
+        TaskKind::Launch => (
+            format!("/quests/{}/in-platform/check", quest.id),
+            Value::Null,
+        ),
+        TaskKind::Achievement => {
+            return Ok(("launch / complete in app".into(), config.poll_interval));
+        }
+        TaskKind::Unsupported => {
+            return Ok((format!("unsupported: {}", quest.task), config.poll_interval));
+        }
+    };
+    match api
+        .request(
+            Method::POST,
+            &path,
+            if body.is_null() { None } else { Some(&body) },
+        )
+        .await
+    {
+        Ok(Outcome::Data(body)) => {
+            quest.refresh_progress(&body);
+            if config.log_progress {
+                log(
+                    account,
+                    &format!(
+                        "{}: {:.0}/{:.0} [{}]",
+                        quest.name, quest.progress, quest.target, quest.task
+                    ),
+                );
+            }
+            if quest.completed {
+                if quest.kind() == TaskKind::Heartbeat {
+                    let _ = api
+                        .request(
+                            Method::POST,
+                            &path,
+                            Some(&json!({"stream_key":worker.stream_key,"terminal":true})),
+                        )
+                        .await;
+                }
+                log(account, &format!("Done: {}", quest.name));
+                Ok(("done".into(), cadence))
+            } else {
+                Ok((
+                    if quest.progress >= quest.target {
+                        "awaiting confirmation".into()
+                    } else {
+                        "running".into()
+                    },
+                    cadence,
+                ))
+            }
+        }
+        result => request_result(api, result, account, quest, cadence).await,
+    }
+}
+
+async fn verify_login(api: &Api, account: &str) -> Result<(), String> {
+    if matches!(
+        api.request(Method::GET, "/users/@me", None).await,
+        Ok(Outcome::Rejected(401 | 403))
+    ) {
+        return Err(format!("{account}: login rejected; update the token"));
+    }
+    Ok(())
+}
+
+async fn request_result(
+    api: &Api,
+    result: Result<Outcome, String>,
+    account: &str,
+    quest: &Quest,
+    cadence: Duration,
+) -> Result<(String, Duration), String> {
+    match result {
+        Ok(Outcome::Deferred(delay)) => {
+            log(
+                account,
+                &format!(
+                    "{}: API cooldown {:.1}s ({:.1}m); deferred",
+                    quest.name,
+                    delay.as_secs_f64(),
+                    delay.as_secs_f64() / 60.0
+                ),
+            );
+            Ok((
+                format!("cooldown {:.0}s", delay.as_secs_f64()),
+                delay.max(Duration::from_millis(500)),
+            ))
+        }
+        Ok(Outcome::Rejected(status @ (401 | 403))) => {
+            verify_login(api, account).await?;
+            log(
+                account,
+                &format!("{}: HTTP {status}; check this quest in Discord", quest.name),
+            );
+            Ok((
+                if status == 403 {
+                    "restricted HTTP 403".into()
+                } else {
+                    "HTTP 401".into()
+                },
+                cadence.max(Duration::from_secs(60)),
+            ))
+        }
+        Ok(Outcome::Rejected(status)) => {
+            log(account, &format!("{}: HTTP {status}", quest.name));
+            Ok((
+                format!("HTTP {status}"),
+                cadence.max(Duration::from_secs(60)),
+            ))
+        }
+        Err(error) => {
+            log(account, &format!("{}: {error}", quest.name));
+            Ok((
+                "connection error".into(),
+                cadence.max(Duration::from_secs(5)),
+            ))
+        }
+        Ok(Outcome::Data(_)) => Ok(("queued".into(), cadence)),
+    }
+}
+
+pub fn safe_launch_target(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return None;
+    }
+    let host = url.host_str()?;
+    let parts: Vec<_> = url
+        .path_segments()?
+        .filter(|part| !part.is_empty())
+        .collect();
+    let id = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
+    let code = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    };
+    let discord_path = matches!(parts.as_slice(), ["activities" | "quests", value] if id(value))
+        || matches!(parts.as_slice(), ["invite", value] if code(value));
+    let allowed = match url.scheme() {
+        "https" => {
+            (matches!(host, "discord.com" | "www.discord.com") && discord_path)
+                || (host == "discord.gg" && matches!(parts.as_slice(), [value] if code(value)))
+        }
+        "discord" => {
+            (matches!(host, "quests" | "activities")
+                && matches!(parts.as_slice(), [value] if id(value)))
+                || (host == "-" && matches!(parts.as_slice(), ["quests", value] if id(value)))
+        }
+        _ => false,
+    };
+    allowed.then_some(url)
+}
+
+fn open_target(target: &Url) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let result = Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", target.as_str()])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open").arg(target.as_str()).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let result = Command::new("xdg-open").arg(target.as_str()).spawn();
+    result
+        .map(|_| ())
+        .map_err(|_| "Cannot open launch target; open the displayed Discord URL manually".into())
+}
+
+async fn handle_input(line: &str, views: &Views) {
+    let mut parts = line.split_whitespace();
+    let first = parts.next().unwrap_or("");
+    let launch = matches!(first, "launch" | "l");
+    let index = if launch {
+        parts.next().unwrap_or("")
+    } else {
+        first
+    }
+    .parse::<usize>()
+    .ok()
+    .and_then(|v| v.checked_sub(1));
+    let mut rows = views.lock().await;
+    let Some(row) = index.and_then(|i| rows.get_mut(i)) else {
+        log(
+            "INPUT",
+            "Use a quest number to pause/resume, or launch <number>",
+        );
+        return;
+    };
+    if row.status == "unavailable" {
+        log(&row.account, "This quest is no longer available");
+        return;
+    }
+    if launch {
+        let Some(target) = row
+            .quest
+            .launch_target()
+            .and_then(|s| safe_launch_target(&s))
+        else {
+            log(
+                &row.account,
+                "No supported launch target; open this quest in Discord",
+            );
+            return;
+        };
+        match open_target(&target) {
+            Ok(()) => log(
+                &row.account,
+                &format!("Opened {target}; waiting for Discord to confirm progress"),
+            ),
+            Err(error) => log(&row.account, &error),
+        }
+    } else if !row.quest.completed {
+        row.paused = !row.paused;
+        if !row.paused && row.status.starts_with("restricted") {
+            row.status = "queued".into();
+        }
+        log(
+            &row.account,
+            if row.paused {
+                "Quest paused"
+            } else {
+                "Quest resumed"
+            },
+        );
+    }
+}
+
+async fn show(views: &Views) {
+    let rows = views.lock().await;
+    println!("\n #  Account       Quest                              Progress      Status");
+    for (i, row) in rows.iter().enumerate().filter(|(_, r)| {
+        r.status != "unavailable" && r.quest.active(Utc::now()) && !r.quest.completed
+    }) {
+        let name: String = row.quest.name.chars().take(32).collect();
+        let account: String = row.account.chars().take(12).collect();
+        println!(
+            "{:>2}  {:12}  {:32}  {:>5.0}/{:<5.0}  {}",
+            i + 1,
+            account,
+            name,
+            row.quest.progress,
+            row.quest.target,
+            if row.paused { "paused" } else { &row.status }
+        );
+    }
+    println!("Number + Enter = pause/resume | launch <number> = open quest | Ctrl+C = stop\n");
+    let _ = std::io::stdout().flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn serve(replies: Vec<(u16, Value)>) -> (Api, tokio::task::JoinHandle<()>) {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            for (status, body) in replies {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 8192];
+                assert!(socket.read(&mut bytes).await.unwrap() > 0);
+                let body = body.to_string();
+                socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        (api, server)
+    }
+
+    #[tokio::test]
+    async fn once_returns_failure_when_login_or_scan_fails() {
+        for replies in [
+            vec![(500, json!({}))],
+            vec![(429, json!({"retry_after":90}))],
+            vec![(200, json!({"username":"offline"})), (500, json!({}))],
+            vec![(200, json!({"username":"offline"})), (200, json!({}))],
+        ] {
+            let (api, server) = serve(replies).await;
+            let config = Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap());
+            assert!(
+                run_account(api, config, Arc::new(Mutex::new(Vec::new())), 0, true)
+                    .await
+                    .is_err()
+            );
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn scan_resumes_newly_enrolled_tasks_and_reuses_removed_rows() {
+        let raw = json!({"id":"one","config":{"task_config":{"tasks":{"WATCH_VIDEO":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}});
+        let (api, server) = serve(vec![
+            (200, json!({"quests":[raw.clone()]})),
+            (200, json!({"quests":[]})),
+            (200, json!({"quests":[raw.clone()]})),
+        ])
+        .await;
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let views = Arc::new(Mutex::new(vec![View {
+            account: "offline".into(),
+            quest: parse_quest(raw).unwrap(),
+            status: "cooldown".into(),
+            paused: false,
+        }]));
+        let mut workers = HashMap::from([(
+            "one".to_owned(),
+            Worker {
+                row: 0,
+                next: Instant::now() + Duration::from_secs(3000),
+                enrolled: false,
+                stream_key: "test".into(),
+            },
+        )]);
+        scan_quests(&api, &config, &views, "Account 1", "offline", &mut workers)
+            .await
+            .unwrap();
+        assert!(workers["one"].enrolled);
+        assert!(workers["one"].next <= Instant::now());
+        scan_quests(&api, &config, &views, "Account 1", "offline", &mut workers)
+            .await
+            .unwrap();
+        assert_eq!(views.lock().await[0].status, "unavailable");
+        scan_quests(&api, &config, &views, "Account 1", "offline", &mut workers)
+            .await
+            .unwrap();
+        assert_eq!(views.lock().await.len(), 1);
+        assert_ne!(views.lock().await[0].status, "unavailable");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_rejected_quest_does_not_stop_a_valid_account() {
+        let (api, server) =
+            serve(vec![(403, json!({})), (200, json!({"username":"offline"}))]).await;
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let mut quest = parse_quest(
+            json!({"id":"one","config":{"task_config":{"tasks":{"WATCH_VIDEO":{"target":60}}}}}),
+        )
+        .unwrap();
+        let mut worker = Worker {
+            row: 0,
+            next: Instant::now(),
+            enrolled: false,
+            stream_key: "test".into(),
+        };
+        assert!(
+            progress(&api, &config, "offline", &mut quest, &mut worker)
+                .await
+                .is_ok()
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scans_continue_while_a_progress_request_is_pending() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+            sync::oneshot,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let (started_tx, started_rx) = oneshot::channel();
+        let (scanned_tx, scanned_rx) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let mut scans = 0;
+            let mut started = Some(started_tx);
+            let mut scanned = Some(scanned_tx);
+            let mut pending = Vec::new();
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 8192];
+                let n = socket.read(&mut bytes).await.unwrap();
+                let text = String::from_utf8_lossy(&bytes[..n]);
+                let body = if text.contains("/users/@me") {
+                    json!({"username":"offline"})
+                } else if text.contains("/heartbeat") {
+                    if let Some(tx) = started.take() {
+                        let _ = tx.send(());
+                    }
+                    pending.push(socket);
+                    continue;
+                } else {
+                    scans += 1;
+                    if scans >= 2 {
+                        if let Some(tx) = scanned.take() {
+                            let _ = tx.send(());
+                        }
+                    }
+                    json!({"quests":[{"id":"one","config":{"task_config":{"tasks":{"PLAY_ON_DESKTOP":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}}]})
+                };
+                let body = body.to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let config = Arc::new(
+            Config::from_value(&json!({"TOKENS":["offline-test"],"POLL_INTERVAL":0.1})).unwrap(),
+        );
+        let account = tokio::spawn(run_account(
+            api,
+            config,
+            Arc::new(Mutex::new(Vec::new())),
+            0,
+            false,
+        ));
+        tokio::time::timeout(Duration::from_secs(3), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(1), scanned_rx).await;
+        account.abort();
+        server.abort();
+        assert!(result.is_ok(), "A pending heartbeat delayed the next scan");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scan_interval_has_exact_sixty_second_ticks() {
+        let mut scan = tokio::time::interval(Duration::from_secs(60));
+        scan.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        scan.tick().await;
+        let now = Instant::now();
+        scan.tick().await;
+        assert_eq!(Instant::now() - now, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn launch_rejects_commands_and_untrusted_urls() {
+        assert!(safe_launch_target("https://discord.com/activities/123").is_some());
+        assert!(safe_launch_target("discord://quests/123").is_some());
+        assert!(safe_launch_target("discord://-/quests/123").is_some());
+        for link in [
+            "https://discord.gg/quest-code",
+            "https://discord.com/invite/quest_code",
+        ] {
+            let raw = json!({"id":"123","config":{"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_PLATFORM":{"target":1,"deep_link":link,"entity_ids":["456"]}}}}});
+            let quest = parse_quest(raw).unwrap();
+            assert!(
+                quest
+                    .launch_target()
+                    .and_then(|s| safe_launch_target(&s))
+                    .is_some()
+            );
+            assert!(!quest.completed);
+        }
+        for target in [
+            "file:///C:/windows/system32/cmd.exe",
+            "https://evil.test/activities/1",
+            "https://discord.com@evil.test/activities/1",
+            "javascript:alert(1)",
+            "steam://run/1",
+            "https://discord.com/invite/a/another-path",
+            "https://discord.gg/invite%2fevil",
+            "https://discord.com/activities/123/anything",
+            "https://discord.com/quests/abc",
+        ] {
+            assert!(safe_launch_target(target).is_none(), "{target}");
+        }
+    }
+
+    #[tokio::test]
+    async fn platform_status_uses_verified_endpoint_and_server_completion() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0; 8192];
+            let n = socket.read(&mut bytes).await.unwrap();
+            let request = String::from_utf8_lossy(&bytes[..n]);
+            assert!(request.starts_with("POST /quests/123/in-platform/check "));
+            assert!(!request.contains("stream_key"));
+            let body = r#"{"quest_user_status":{"progress":{"ACHIEVEMENT_IN_PLATFORM":{"value":1}},"completed_at":"2026-12-16T12:00:00Z"}}"#;
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        });
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let mut quest=parse_quest(json!({"id":"123","config":{"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_PLATFORM":{"target":1,"deep_link":"https://discord.gg/test"}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}})).unwrap();
+        let mut worker = Worker {
+            row: 0,
+            next: Instant::now(),
+            enrolled: true,
+            stream_key: "unused".into(),
+        };
+        let result = progress(&api, &config, "offline", &mut quest, &mut worker)
+            .await
+            .unwrap();
+        assert!(quest.completed);
+        assert_eq!(quest.progress, 1.0);
+        assert_eq!(result.0, "done");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn timed_progress_does_not_depend_on_enrollment_route_cooldown() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            for (path, body) in [
+                ("/quests/one/enroll", r#"{"retry_after":3000.5}"#),
+                (
+                    "/quests/two/heartbeat",
+                    r#"{"progress":{"PLAY_ON_DESKTOP":{"value":60}}}"#,
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 8192];
+                let n = socket.read(&mut bytes).await.unwrap();
+                assert!(String::from_utf8_lossy(&bytes[..n]).contains(path));
+                let status = if path.ends_with("enroll") { 429 } else { 200 };
+                socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let mut first = parse_quest(
+            json!({"id":"one","config":{"task_config":{"tasks":{"WATCH_VIDEO":{"target":60}}}}}),
+        )
+        .unwrap();
+        let mut blocked = Worker {
+            row: 0,
+            next: Instant::now(),
+            enrolled: false,
+            stream_key: "test".into(),
+        };
+        let status = progress(&api, &config, "offline", &mut first, &mut blocked)
+            .await
+            .unwrap();
+        assert!(status.0.starts_with("cooldown"));
+        assert!(status.1 > Duration::from_secs(2999));
+        assert!(!blocked.enrolled);
+        let mut second = parse_quest(json!({"id":"two","config":{"task_config":{"tasks":{"PLAY_ON_DESKTOP":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}})).unwrap();
+        let mut enrolled = Worker {
+            row: 1,
+            next: Instant::now(),
+            enrolled: true,
+            stream_key: "test".into(),
+        };
+        let status = progress(&api, &config, "offline", &mut second, &mut enrolled)
+            .await
+            .unwrap();
+        assert_eq!(status.0, "awaiting confirmation");
+        assert_eq!(second.progress, 60.0);
+        assert!(!second.completed);
+        server.await.unwrap();
+    }
+}

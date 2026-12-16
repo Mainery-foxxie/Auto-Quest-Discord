@@ -1,0 +1,300 @@
+{"fn": "get_task_config", "args": ["x"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "get_task_config", "args": [["a", 1]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "get_task_config", "args": [{}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [null], "error": "AttributeError: 'NoneType' object has no attribute 'get'", "post": true}
+{"fn": "get_task_config", "args": [{"a": "b"}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [true], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "get_task_config", "args": [{"a": {"b": "c"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [0], "error": "AttributeError: 'int' object has no attribute 'get'", "post": true}
+{"fn": "get_task_config", "args": [[]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "get_quest_name", "args": [["a", 1]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "get_quest_name", "args": [{"a": "b"}], "ok": "Quest#?", "post": true}
+{"fn": "get_quest_name", "args": [[]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "get_quest_name", "args": [{"a": {"b": "c"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_quest_name", "args": [{}], "ok": "Quest#?", "post": true}
+{"fn": "get_quest_name", "args": [true], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "get_quest_name", "args": [0], "error": "AttributeError: 'int' object has no attribute 'get'", "post": true}
+{"fn": "get_quest_name", "args": [null], "error": "AttributeError: 'NoneType' object has no attribute 'get'", "post": true}
+{"fn": "get_quest_name", "args": ["x"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "get_user_status", "args": [0], "error": "TypeError: argument of type 'int' is not a container or iterable", "post": true}
+{"fn": "get_user_status", "args": [["a", 1]], "ok": {}, "post": true}
+{"fn": "get_user_status", "args": [true], "error": "TypeError: argument of type 'bool' is not a container or iterable", "post": true}
+{"fn": "get_user_status", "args": [{}], "ok": {}, "post": true}
+{"fn": "get_user_status", "args": [{"a": {"b": "c"}}], "ok": {}, "post": true}
+{"fn": "get_user_status", "args": [{"a": "b"}], "ok": {}, "post": true}
+{"fn": "get_user_status", "args": ["x"], "ok": {}, "post": true}
+{"fn": "get_user_status", "args": [[]], "ok": {}, "post": true}
+{"fn": "get_user_status", "args": [null], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [null], "ok": false, "post": true}
+{"fn": "is_enrolled", "args": [true], "error": "TypeError: argument of type 'bool' is not a container or iterable", "post": true}
+{"fn": "is_enrolled", "args": [["a", 1]], "ok": false, "post": true}
+{"fn": "is_enrolled", "args": [0], "error": "TypeError: argument of type 'int' is not a container or iterable", "post": true}
+{"fn": "is_enrolled", "args": [{}], "ok": false, "post": true}
+{"fn": "is_enrolled", "args": [[]], "ok": false, "post": true}
+{"fn": "is_enrolled", "args": [{"a": {"b": "c"}}], "ok": false, "post": true}
+{"fn": "is_enrolled", "args": ["x"], "ok": false, "post": true}
+{"fn": "is_enrolled", "args": [{"a": "b"}], "ok": false, "post": true}
+{"fn": "is_completed", "args": ["x"], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"a": {"b": "c"}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [0], "error": "TypeError: argument of type 'int' is not a container or iterable", "post": true}
+{"fn": "is_completed", "args": [{}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [["a", 1]], "ok": false, "post": true}
+{"fn": "is_completed", "args": [[]], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"a": "b"}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [true], "error": "TypeError: argument of type 'bool' is not a container or iterable", "post": true}
+{"fn": "is_completed", "args": [null], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [["a", 1]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "get_task_type", "args": [0], "error": "AttributeError: 'int' object has no attribute 'get'", "post": true}
+{"fn": "get_task_type", "args": [{"a": "b"}], "ok": null, "post": true}
+{"fn": "get_task_type", "args": [[]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "get_task_type", "args": [{}], "ok": null, "post": true}
+{"fn": "get_task_type", "args": [true], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "get_task_type", "args": [null], "error": "AttributeError: 'NoneType' object has no attribute 'get'", "post": true}
+{"fn": "get_task_type", "args": [{"a": {"b": "c"}}], "ok": null, "post": true}
+{"fn": "get_task_type", "args": ["x"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "get_task_config", "args": [{}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"id": "123"}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123"}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123"}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123"}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123"}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123"}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"id": "456", "config": {"messages": {"quest_name": "  星のクエスト 🎮  "}}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "456", "config": {"messages": {"quest_name": "  星のクエスト 🎮  "}}}], "ok": "星のクエスト 🎮", "post": true}
+{"fn": "get_user_status", "args": [{"id": "456", "config": {"messages": {"quest_name": "  星のクエスト 🎮  "}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "456", "config": {"messages": {"quest_name": "  星のクエスト 🎮  "}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "456", "config": {"messages": {"quest_name": "  星のクエスト 🎮  "}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "456", "config": {"messages": {"quest_name": "  星のクエスト 🎮  "}}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"config": {"application": {"name": "Game"}}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"config": {"application": {"name": "Game"}}}], "ok": "Game", "post": true}
+{"fn": "get_user_status", "args": [{"config": {"application": {"name": "Game"}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"config": {"application": {"name": "Game"}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"config": {"application": {"name": "Game"}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"config": {"application": {"name": "Game"}}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"userStatus": null, "user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"userStatus": null, "user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"userStatus": null, "user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"userStatus": null, "user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"userStatus": null, "user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"userStatus": null, "user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "WATCH_VIDEO", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "WATCH_VIDEO_ON_MOBILE", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "PLAY_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "PLAY_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "ACHIEVEMENT_IN_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "PLAY_ON_XBOX", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfig": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "STREAM_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "WATCH_VIDEO", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "WATCH_VIDEO_ON_MOBILE", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "PLAY_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "PLAY_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "ACHIEVEMENT_IN_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "PLAY_ON_XBOX", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "STREAM_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "WATCH_VIDEO", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "WATCH_VIDEO_ON_MOBILE", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "PLAY_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "PLAY_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "ACHIEVEMENT_IN_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "PLAY_ON_XBOX", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"taskConfigV2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "STREAM_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": 60}}}}}], "ok": "WATCH_VIDEO", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 60}}}}}], "ok": "WATCH_VIDEO_ON_MOBILE", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 60}}}}}], "ok": "PLAY_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ACTIVITY": {"target": 60}}}}}], "ok": "PLAY_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"ACHIEVEMENT_IN_ACTIVITY": {"target": 60}}}}}], "ok": "ACHIEVEMENT_IN_ACTIVITY", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"PLAY_ON_XBOX": {"target": 60}}}}}], "ok": "PLAY_ON_XBOX", "post": true}
+{"fn": "get_task_config", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}, "post": true}
+{"fn": "get_quest_name", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "Quest#123", "post": true}
+{"fn": "get_user_status", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": {}, "post": true}
+{"fn": "is_enrolled", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"id": "123", "config": {"task_config_v2": {"tasks": {"STREAM_ON_DESKTOP": {"target": 60}}}}}], "ok": "STREAM_ON_DESKTOP", "post": true}
+{"fn": "get_task_config", "args": [{"userStatus": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"userStatus": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"userStatus": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": {"enrolledAt": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"userStatus": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "is_completed", "args": [{"userStatus": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"userStatus": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"userStatus": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"userStatus": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"userStatus": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": {"enrolled_at": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"userStatus": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "is_completed", "args": [{"userStatus": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"userStatus": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"userStatus": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"userStatus": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"userStatus": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": {"completedAt": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"userStatus": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"userStatus": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "get_task_type", "args": [{"userStatus": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"userStatus": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"userStatus": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"userStatus": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": {"completed_at": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"userStatus": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"userStatus": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "get_task_type", "args": [{"userStatus": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"user_status": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"user_status": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"user_status": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": {"enrolledAt": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"user_status": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "is_completed", "args": [{"user_status": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"user_status": {"enrolledAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": {"enrolled_at": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "is_completed", "args": [{"user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "get_task_type", "args": [{"user_status": {"enrolled_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"user_status": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"user_status": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"user_status": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": {"completedAt": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"user_status": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"user_status": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "get_task_type", "args": [{"user_status": {"completedAt": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_task_config", "args": [{"user_status": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}
+{"fn": "get_quest_name", "args": [{"user_status": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": "Quest#?", "post": true}
+{"fn": "get_user_status", "args": [{"user_status": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": {"completed_at": "2026-12-16T00:00:00Z"}, "post": true}
+{"fn": "is_enrolled", "args": [{"user_status": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": false, "post": true}
+{"fn": "is_completed", "args": [{"user_status": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": true, "post": true}
+{"fn": "get_task_type", "args": [{"user_status": {"completed_at": "2026-12-16T00:00:00Z"}}], "ok": null, "post": true}

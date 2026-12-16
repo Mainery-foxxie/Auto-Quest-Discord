@@ -21,3 +21,10 @@ venv/
 
 # Logs
 *.log
+
+# Rust builds and private runtime data
+target/
+.env
+quest_debug.json
+.state/
+/auto-quest.exe

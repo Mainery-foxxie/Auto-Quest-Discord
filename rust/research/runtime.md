@@ -1,0 +1,11 @@
+# Runtime and API evidence
+
+- Tokio `interval` ticks immediately, then at fixed periods. Its default missed-tick behavior is Burst; this app explicitly uses Skip to prevent catch-up request bursts. https://docs.rs/tokio/latest/tokio/time/fn.interval.html
+- Reqwest supports reusable async clients, sensitive authorization headers, JSON, request timeouts, configurable redirects, compression and SOCKS. Authorization is never attached to browser launch targets; redirects are disabled for API requests. https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html
+- Discord defines retry_after in seconds and identifies shared rate-limit buckets and global limits through headers. A 3000.5 second response means about 50 minutes; a 60-second scan may check local deadlines but must not send an early retry. https://docs.discord.com/developers/topics/rate-limits
+- Current public Discord client build 695694 defines ACHIEVEMENT_IN_PLATFORM with event_name, entity_ids and deep_link. It does not define LAUNCH_ACTIVITY or LAUNCH_ON_DESKTOP as quest tasks. https://discord.com/assets/web.706b2e7e47d2d23d.js (module 412703; task parser around character 10,163,900).
+- Official Activity launch URL: https://discord.com/activities/<application_id>. https://docs.discord.com/developers/activities/development-guides/growth-and-referrals
+- Platform achievement UI module 850593 opens `deepLink` for its Join Server action and refreshes `quest_user_status` through `POST /quests/{id}/in-platform/check`. Discord invite destinations are `https://discord.gg/<code>` and `https://discord.com/invite/<code>`; no joining happens through this runner. https://discord.com/assets/3c446be77c1e41e5.js and module 449010 in the main asset above.
+- Launching an Activity through a channel API additionally requires a channel, session and permissions, none supplied by the quest runner. This app uses explicit browser/client launch targets and continues monitoring server status rather than inventing context or completing achievements. https://docs.discord.com/developers/activities/how-activities-work
+
+Runtime platform verification in this workspace: Windows only. Launch target creation is tested; no real Activity is launched during tests.

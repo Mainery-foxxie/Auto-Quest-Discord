@@ -15,6 +15,7 @@ import traceback
 import threading
 import shutil
 import os
+import math
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -631,15 +632,22 @@ def human_sleep(base: float, pct: float = 0.25):
 def random_sleep(lo: float, hi: float):
     time.sleep(random.uniform(lo, hi))
 
-def _wait_for_rate_limit(response: requests.Response, context: str = "") -> float:
+def _rate_limit_seconds(response: requests.Response) -> float:
     try:
-        retry_after = response.json().get("retry_after", 10)
+        body = response.json()
     except Exception:
-        retry_after = 10
-    wait = retry_after + random.uniform(1.0, 3.0)
-    log(f"Rate limited{f' ({context})' if context else ''} – waiting {wait:.1f}s", "warn")
-    time.sleep(wait)
-    return wait
+        body = {}
+    values = [body.get("retry_after") if isinstance(body, dict) else None,
+              response.headers.get("Retry-After"), response.headers.get("X-RateLimit-Reset-After")]
+    delays = []
+    for value in values:
+        try:
+            seconds = float(value)
+            if math.isfinite(seconds) and seconds >= 0:
+                delays.append(seconds)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return max(delays, default=60.0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -717,6 +725,8 @@ class DiscordAPI:
         self.token   = token
         self.session = requests.Session()
         self._lock   = threading.Lock()
+        self._rate_limits = {}
+        self._buckets = {}
         ua = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) discord/1.0.9175 Chrome/128.0.6613.186 "
@@ -753,18 +763,62 @@ class DiscordAPI:
     def get(self, path: str, timeout: int = 30, **kw) -> requests.Response:
         log(f"GET {path}", "debug")
         with self._lock:
+            deferred = self._deferred("GET", path)
+            if deferred is not None:
+                return deferred
             self._delay()
             r = self.session.get(f"https://discord.com/api/v9{path}", timeout=timeout, **kw)
+            self._record_rate_limit("GET", path, r)
         log(f"  -> {r.status_code}", "debug")
         return r
 
     def post(self, path: str, payload: Optional[dict] = None, timeout: int = 30, **kw) -> requests.Response:
         log(f"POST {path}", "debug")
         with self._lock:
+            deferred = self._deferred("POST", path)
+            if deferred is not None:
+                return deferred
             self._delay()
             r = self.session.post(f"https://discord.com/api/v9{path}", json=payload, timeout=timeout, **kw)
+            self._record_rate_limit("POST", path, r)
         log(f"  -> {r.status_code}", "debug")
         return r
+
+    @staticmethod
+    def _route(method: str, path: str) -> str:
+        return method + " " + re.sub(r"^/quests/[^/]+/", "/quests/:id/", path)
+
+    def _deferred(self, method: str, path: str):
+        route = self._route(method, path)
+        until = max(self._rate_limits.get(key, 0.0)
+                    for key in ("global", route, self._buckets.get(route, route)))
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            return None
+        result = requests.Response()
+        result.status_code = 429
+        result._content = json.dumps({"retry_after": remaining, "deferred": True}).encode()
+        return result
+
+    def _record_rate_limit(self, method: str, path: str, response: requests.Response):
+        route = self._route(method, path)
+        bucket = response.headers.get("X-RateLimit-Bucket")
+        if bucket:
+            self._buckets[route] = "bucket:" + bucket
+        if response.status_code != 429 and response.headers.get("X-RateLimit-Remaining") != "0":
+            return
+        seconds = _rate_limit_seconds(response)
+        try:
+            body = response.json()
+        except Exception:
+            body = {}
+        global_limit = ((isinstance(body, dict) and body.get("global") is True)
+                        or response.headers.get("X-RateLimit-Global", "").lower() == "true"
+                        or response.headers.get("X-RateLimit-Scope") == "global")
+        key = "global" if global_limit else self._buckets.get(route, route)
+        self._rate_limits[key] = max(self._rate_limits.get(key, 0), time.monotonic() + seconds)
+        if response.status_code == 429:
+            log(f"Rate limited ({route}) – deferred for {seconds:.1f}s ({seconds / 60:.1f}m); other permitted work continues", "warn")
 
     def validate_token(self) -> Optional[str]:
         """Returns username on success, None on failure."""
@@ -1051,9 +1105,7 @@ class QuestAutocompleter:
                     _dump_quest_debug(result)
                     return result
                 elif r.status_code == 429:
-                    if attempt >= MAX_FETCH_RETRIES:
-                        log("Max fetch retries reached.", "error", account=self.account); return []
-                    _wait_for_rate_limit(r, f"fetch {attempt}/{MAX_FETCH_RETRIES}")
+                    return []
                 else:
                     log(f"Quest fetch error ({r.status_code}): {r.text[:200]}", "warn", account=self.account)
                     return []
@@ -1068,6 +1120,9 @@ class QuestAutocompleter:
     def enroll_quest(self, quest: dict) -> bool:
         name = get_quest_name(quest)
         qid  = quest["id"]
+        with self.api._lock:
+            if self.api._deferred("POST", f"/quests/{qid}/enroll") is not None:
+                return False
         for attempt in range(1, 4):
             try:
                 random_sleep(2.0, 5.0)
@@ -1080,9 +1135,7 @@ class QuestAutocompleter:
                     "traffic_metadata_sealed": quest.get("traffic_metadata_sealed"),
                 })
                 if r.status_code == 429:
-                    if attempt >= 3:
-                        log(f'Skipping "{name}" after 3 rate limits', "warn", account=self.account); return False
-                    _wait_for_rate_limit(r, f'enrolling "{name}" {attempt}/3'); continue
+                    return False
                 if r.status_code in (200, 201, 204):
                     log(f"Enrolled: {name}", "ok", account=self.account); return True
                 log(f'Enroll "{name}" failed ({r.status_code}, account=self.account): {r.text[:200]}', "warn")
@@ -1101,9 +1154,15 @@ class QuestAutocompleter:
         if not unaccepted:
             return quests
         log(f"Auto-accepting {len(unaccepted)} quest(s)...", "info", account=self.account)
+        accepted = False
         for q in unaccepted:
-            self.enroll_quest(q)
+            accepted = self.enroll_quest(q) or accepted
+            with self.api._lock:
+                if self.api._deferred("POST", f'/quests/{q["id"]}/enroll') is not None:
+                    break
             random_sleep(2, 5)
+        if not accepted:
+            return quests
         human_sleep(2)
         return self.fetch_quests()
 
@@ -1182,7 +1241,7 @@ class QuestAutocompleter:
                             state.status = "done"; state.completed = True
                             self.mark_completed(qid)
                     elif r.status_code == 429:
-                        _wait_for_rate_limit(r, state.name)
+                        state.status = "cooldown"
                     else:
                         log(f"Video error ({r.status_code}, account=self.account) [{state.name}]: {r.text[:200]}", "warn")
                 except Exception as e:
@@ -1238,7 +1297,7 @@ class QuestAutocompleter:
                             state.status = "done"; state.completed = True
                             self.mark_completed(qid); return
                     elif r.status_code == 429:
-                        _wait_for_rate_limit(r, state.name); continue
+                        state.status = "cooldown"
                     else:
                         log(
                             f"Heartbeat error ({r.status_code}) [{state.name}]: {r.text[:200]}",
@@ -1380,7 +1439,7 @@ class QuestAutocompleter:
                     log("No quests need completion right now", "info", account=self.account)
                     if _dash: _dash.set_rows([])
 
-            wait = jitter(POLL_INTERVAL, 0.10)
+            wait = POLL_INTERVAL
             if _dash:
                 _dash.set_status("SYSTEM RUNNING...", ok=True)
                 _dash.set_next_scan(time.time() + wait)

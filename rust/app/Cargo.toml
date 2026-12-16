@@ -1,0 +1,24 @@
+[package]
+name = "auto-quest"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Discord quest runner with API-driven cooldown scheduling"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "brotli", "deflate", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync", "io-util", "io-std", "net", "test-util"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[profile.dev]
+debug = 0
+incremental = false
