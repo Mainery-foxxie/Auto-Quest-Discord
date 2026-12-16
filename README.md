@@ -90,6 +90,13 @@ The configured country selects locale headers. With a proxy, the app attempts
 to detect its exit country and timezone; an explicit country takes priority.
 Tokens and proxy credentials are excluded from errors and build output.
 
+Use a separate desktop authentication session for this runner. In the Windows
+live test, reusing a Chrome session with desktop client metadata invalidated its
+token shortly after a successful login. Creating a separate session through
+Discord's authentication handoff preserved both logins and allowed server
+progress to increase. Matching user-agent metadata alone did not fix the shared
+session. A revoked token needs a new session; the runner cannot refresh it.
+
 ## Commands and controls
 
 | Command | Behavior |

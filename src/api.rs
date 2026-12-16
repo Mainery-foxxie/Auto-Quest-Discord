@@ -55,6 +55,7 @@ impl Api {
         build: u64,
         identity: &Identity,
     ) -> Result<Self, String> {
+        let user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9175 Chrome/128.0.6613.186 Electron/32.2.7 Safari/537.36";
         let mut headers = HeaderMap::new();
         let mut authorization = HeaderValue::from_bytes(account.token.as_bytes())
             .map_err(|_| "Invalid token header")?;
@@ -82,14 +83,16 @@ impl Api {
             "os":"Windows", "browser":"Discord Client", "release_channel":"stable",
             "client_version":"1.0.9175", "os_version":"10.0.26100", "os_arch":"x64", "app_arch":"x64",
             "system_locale":identity.locale, "client_build_number":build, "native_build_number":59498,
+            "browser_user_agent":user_agent, "browser_version":"32.2.7",
             "client_event_source":null,
         }).to_string());
         headers.insert(
             "x-super-properties",
             HeaderValue::from_str(&properties).map_err(|_| "Invalid client properties")?,
         );
-        let mut builder = Client::builder().default_headers(headers)
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9175 Chrome/128.0.6613.186 Electron/32.2.7 Safari/537.36")
+        let mut builder = Client::builder()
+            .default_headers(headers)
+            .user_agent(user_agent)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30));
         if let Some(proxy) = &account.proxy {
@@ -247,6 +250,77 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[tokio::test]
+    async fn client_properties_match_headers_across_requests() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = Api::new_with_identity(
+            &Account {
+                token: "offline-test".into(),
+                proxy: None,
+                country: None,
+            },
+            695694,
+            &Identity {
+                locale: "en-US".into(),
+                timezone: "Asia/Bangkok".into(),
+                country: None,
+            },
+        )
+        .unwrap();
+        api.base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut identities = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut data = Vec::new();
+                while !data.windows(4).any(|part| part == b"\r\n\r\n") {
+                    let mut chunk = [0; 4096];
+                    let count = socket.read(&mut chunk).await.unwrap();
+                    assert!(count > 0);
+                    data.extend_from_slice(&chunk[..count]);
+                }
+                let request = String::from_utf8(data).unwrap();
+                let header = |name: &str| {
+                    request
+                        .lines()
+                        .filter_map(|line| line.split_once(':'))
+                        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                        .unwrap()
+                        .1
+                        .trim()
+                        .to_owned()
+                };
+                let properties: Value =
+                    serde_json::from_slice(&STANDARD.decode(header("x-super-properties")).unwrap())
+                        .unwrap();
+                identities.push((
+                    properties,
+                    header("user-agent"),
+                    header("x-discord-locale"),
+                    header("x-discord-timezone"),
+                ));
+                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+            }
+            identities
+        });
+        for route in ["/users/@me", "/quests/@me"] {
+            assert!(matches!(
+                api.request(Method::GET, route, None).await.unwrap(),
+                Outcome::Data(_)
+            ));
+        }
+        let identities = server.await.unwrap();
+        assert_eq!(identities[0], identities[1]);
+        let (properties, user_agent, locale, timezone) = &identities[0];
+        assert_eq!(properties["browser_user_agent"], user_agent.as_str());
+        let version = properties["browser_version"]
+            .as_str()
+            .expect("browser version");
+        assert!(user_agent.contains(&format!("Electron/{version}")));
+        assert_eq!(properties["system_locale"], locale.as_str());
+        assert_eq!(timezone, "Asia/Bangkok");
+    }
 
     #[tokio::test]
     async fn deferred_enrollment_never_sends_a_second_request_and_fetch_still_runs() {
