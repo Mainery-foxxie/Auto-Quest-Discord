@@ -528,6 +528,23 @@ pub fn safe_launch_target(raw: &str) -> Option<Url> {
     allowed.then_some(url)
 }
 
+fn quest_launch_target(quest: &Quest) -> Option<Url> {
+    let raw = quest.launch_target()?;
+    if matches!(
+        quest.task.as_str(),
+        "PLAY_ON_DESKTOP" | "STREAM_ON_DESKTOP" | "ACHIEVEMENT_IN_GAME"
+    ) {
+        let url = Url::parse(&raw).ok()?;
+        return (url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none())
+        .then_some(url);
+    }
+    safe_launch_target(&raw)
+}
+
 fn open_target(target: &Url) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let result = Command::new("rundll32.exe")
@@ -567,11 +584,7 @@ async fn handle_input(line: &str, views: &Views) {
         return;
     }
     if launch {
-        let Some(target) = row
-            .quest
-            .launch_target()
-            .and_then(|s| safe_launch_target(&s))
-        else {
+        let Some(target) = quest_launch_target(&row.quest) else {
             log(
                 &row.account,
                 "No supported launch target; open this quest in Discord",
@@ -803,6 +816,29 @@ mod tests {
     }
 
     #[test]
+    fn game_launch_accepts_publisher_https_links_without_allowing_commands() {
+        let mut raw = json!({"id":"123","config":{"task_config_v2":{"tasks":{"PLAY_ON_DESKTOP":{"target":900}}},"cta_config":{"link":"https://store.steampowered.com/app/2399830/ARK_Survival_Ascended/"}}});
+        let quest = parse_quest(raw.clone()).expect("desktop quest");
+        let parsed = quest_launch_target(&quest).expect("publisher link");
+        assert_eq!(parsed.scheme(), "https");
+        assert_eq!(parsed.host_str(), Some("store.steampowered.com"));
+        for link in [
+            "javascript:alert(1)",
+            "file:///C:/windows/system32/cmd.exe",
+            "https://user:pass@store.example/play",
+            "https://store.example:8443/play",
+            "http://store.example/play",
+            "steam://run/123",
+        ] {
+            raw["config"]["cta_config"]["link"] = json!(link);
+            assert!(
+                quest_launch_target(&parse_quest(raw.clone()).expect("quest")).is_none(),
+                "{link}"
+            );
+        }
+    }
+
+    #[test]
     fn launch_rejects_commands_and_untrusted_urls() {
         assert!(safe_launch_target("https://discord.com/activities/123").is_some());
         assert!(safe_launch_target("discord://quests/123").is_some());
@@ -813,12 +849,7 @@ mod tests {
         ] {
             let raw = json!({"id":"123","config":{"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_PLATFORM":{"target":1,"deep_link":link,"entity_ids":["456"]}}}}});
             let quest = parse_quest(raw).unwrap();
-            assert!(
-                quest
-                    .launch_target()
-                    .and_then(|s| safe_launch_target(&s))
-                    .is_some()
-            );
+            assert!(quest_launch_target(&quest).is_some());
             assert!(!quest.completed);
         }
         for target in [
@@ -833,6 +864,11 @@ mod tests {
             "https://discord.com/quests/abc",
         ] {
             assert!(safe_launch_target(target).is_none(), "{target}");
+            let raw = json!({"id":"123","config":{"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_PLATFORM":{"target":1,"deep_link":target}}}}});
+            assert!(
+                quest_launch_target(&parse_quest(raw).unwrap()).is_none(),
+                "{target}"
+            );
         }
     }
 

@@ -99,7 +99,7 @@ Tokens and proxy credentials are excluded from errors and build output.
 | `--check-config` | Validate locally without network access. |
 | `--once` | Authenticate and scan once, without enrolling or submitting progress. |
 | Quest number + Enter | Pause or resume that quest during an interactive run. |
-| `launch <number>` | Open a supported Discord Activity or invite for that quest. |
+| `launch <number>` | Open the quest's game page, Discord Activity or invite. |
 | Ctrl+C | Stop the runner. |
 
 Video tasks, play/stream heartbeats, account scans and API cooldowns use separate
@@ -110,8 +110,11 @@ seconds for timed tasks and counts for achievements.
 Platform quests (`ACHIEVEMENT_IN_PLATFORM`) can open Discord invites and refresh
 status through `/quests/{id}/in-platform/check`. Accept invites inside Discord.
 Activity launch links use the task's application IDs before the legacy
-application field. Opening a link never marks a quest complete. Unsupported
-destinations must be opened through Discord.
+application field. Desktop game, stream and in-game achievement quests open the
+HTTPS link in `cta_config`, falling back to the legacy application link. This
+opens the publisher or store page; start the installed game from there when
+needed. Opening a link never marks a quest complete. Unsupported destinations
+must be opened through Discord.
 
 ## API cooldowns
 

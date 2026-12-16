@@ -396,7 +396,7 @@ impl Quest {
         task_kind(&self.task)
     }
 
-    /// Return launch data only; the launcher must validate platform deep links before opening.
+    /// Return launch data only; the launcher must validate URLs before opening.
     pub fn launch_target(&self) -> Option<String> {
         let task = &task_config(&self.raw)?["tasks"][&self.task];
         match self.task.to_ascii_uppercase().as_str() {
@@ -409,6 +409,12 @@ impl Quest {
                 .and_then(|apps| apps.iter().find_map(application_id))
                 .or_else(|| application_id(&self.raw["config"]["application"]))
                 .map(|id| format!("https://discord.com/activities/{id}")),
+            "PLAY_ON_DESKTOP" | "STREAM_ON_DESKTOP" | "ACHIEVEMENT_IN_GAME" => {
+                field(&self.raw["config"], &["cta_config", "ctaConfig"])
+                    .and_then(|cta| text(&cta["link"]))
+                    .or_else(|| text(&self.raw["config"]["application"]["link"]))
+                    .map(str::to_owned)
+            }
             _ => None,
         }
     }
@@ -720,6 +726,29 @@ mod tests {
         quest.raw["config"]["taskConfig"]["tasks"]["ACHIEVEMENT_IN_PLATFORM"]["deep_link"] =
             Value::Null;
         assert_eq!(quest.launch_target(), None);
+    }
+
+    #[test]
+    fn desktop_launch_uses_quest_cta_then_application_link() {
+        let mut raw = fixture("PLAY_ON_DESKTOP", json!(900));
+        raw["config"]["cta_config"] =
+            json!({"link":"https://games.example/play?source=discord","button_label":"Play Now"});
+        raw["config"]["application"] =
+            json!({"id":"123", "link":"https://store.steampowered.com/app/123/"});
+        let quest = parse_quest(raw.clone()).expect("desktop quest");
+        assert_eq!(
+            quest.launch_target().as_deref(),
+            Some("https://games.example/play?source=discord")
+        );
+        assert!(!quest.completed);
+        raw["config"]["cta_config"]["link"] = Value::Null;
+        assert_eq!(
+            parse_quest(raw)
+                .expect("desktop quest")
+                .launch_target()
+                .as_deref(),
+            Some("https://store.steampowered.com/app/123/")
+        );
     }
 
     #[test]
