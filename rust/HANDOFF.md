@@ -1,22 +1,20 @@
-# Verification and remaining work
+# Rust-only cutover
 
-The standalone Rust runner is in `app/` and has no Python runtime dependency.
-The original `main.py` remains available, with the enrollment cooldown fix.
+The executable is a root Cargo crate: Cargo.toml, Cargo.lock, src/ and tests/.
+Use `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
+and `cargo build --release --locked`. config.json and CLI controls retain the
+previous Rust runner's behavior. No language bindings or fallback runtime remain.
 
-Verified on Windows: 42 Rust unit tests, 3 executable tests, warning-free Clippy,
-10 Python cooldown tests, an optimized release build, and local-only validation
-of the user's two-account config (60-second scans, 20-second heartbeat cadence).
-The independent review's functional findings have focused regression coverage.
+The user explicitly requested removal of the old implementation after the prior
+partial migration report. See ADR-006 in DECISIONS.md. The legacy source and helper
+recordings are recoverable from b53f2cd and a private backup outside this checkout.
+No recorded case or audit verdict has been weakened to make migration pass.
 
-`main-rs/` is separate helper characterization scaffolding. Its gate passes all
-300 recorded cases. Errors are compared by class, not message. Coverage is 227 of
-1177 original Python lines; the gate did not generate novel held-out inputs.
+The historical audit remained incomplete: 121 uncovered obligations and five
+unattested families, no waivers or attestations, and no passing app lift. Removing
+the old source is not proof of full historical equivalence. Validate the current
+app with the Rust suite and report live checks separately.
 
-The full application migration is not signed off: 121 uncovered obligations and
-five unattested families remain; `app lift` has not passed. No obligations were
-waived, attested or bound manually. See `MAP.md`, `DECISIONS.md`, and `RULES.md`
-before continuing that proof. Retain Python until it is complete.
-
-Real Discord enrollments, Activity launches, invite joins, Linux/macOS execution
-and Android/Termux device behavior were not tested. The workflow runs Cargo gates
-on Windows, Linux and macOS after publication. No speedup claim is made.
+Baseline before this structural change: 42 Rust unit tests and three executable
+tests passed. Prior GitHub Actions passed Windows, Linux and macOS. Live completion
+and Android/Termux execution were not tested.

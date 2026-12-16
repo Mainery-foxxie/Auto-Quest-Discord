@@ -3,16 +3,6 @@ config.json
 .token
 *.token
 
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
-.venv/
-
 # IDE
 .vscode/
 .idea/

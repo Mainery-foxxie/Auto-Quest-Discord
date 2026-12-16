@@ -6,3 +6,4 @@ Behavior the port must keep exactly, learned from corrections. Every agent promp
 - Keep the default idle scan interval at exactly 60 seconds. Server cooldowns may be longer and must never be truncated.
 - Support actual launch-type quests using verified launch workflows; never guess an endpoint or claim server completion without confirmation.
 - Retain existing JSON config and account credentials locally; publish no tokens or personal quest data.
+- The user explicitly chose a Rust-only cutover: remove the Python runner, Python tests and comparison bindings; keep existing config.json and preserve uncommitted originals in a private backup outside the repository. Do not claim complete legacy equivalence from the helper gate.
