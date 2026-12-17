@@ -409,13 +409,10 @@ impl Quest {
                 .and_then(|apps| apps.iter().find_map(application_id))
                 .or_else(|| application_id(&self.raw["config"]["application"]))
                 .map(|id| format!("https://discord.com/activities/{id}")),
-            "PLAY_ON_DESKTOP" | "STREAM_ON_DESKTOP" | "ACHIEVEMENT_IN_GAME" => {
-                field(&self.raw["config"], &["cta_config", "ctaConfig"])
-                    .and_then(|cta| text(&cta["link"]))
-                    .or_else(|| text(&self.raw["config"]["application"]["link"]))
-                    .map(str::to_owned)
-            }
-            _ => None,
+            _ => field(&self.raw["config"], &["cta_config", "ctaConfig"])
+                .and_then(|cta| text(&cta["link"]))
+                .or_else(|| text(&self.raw["config"]["application"]["link"]))
+                .map(str::to_owned),
         }
     }
 
@@ -749,6 +746,28 @@ mod tests {
                 .as_deref(),
             Some("https://store.steampowered.com/app/123/")
         );
+    }
+
+    #[test]
+    fn other_task_types_fall_back_to_quest_cta_link() {
+        for task in [
+            "WATCH_VIDEO",
+            "WATCH_VIDEO_ON_MOBILE",
+            "PLAY_ON_XBOX",
+            "PLAY_ON_PLAYSTATION",
+            "PLAY_ON_MOBILE",
+        ] {
+            let mut raw = fixture(task, json!(900));
+            raw["config"]["cta_config"] = json!({"link":"https://games.example/play?source=discord","button_label":"Play Now"});
+            assert_eq!(
+                parse_quest(raw)
+                    .expect("quest with CTA")
+                    .launch_target()
+                    .as_deref(),
+                Some("https://games.example/play?source=discord"),
+                "{task}"
+            );
+        }
     }
 
     #[test]

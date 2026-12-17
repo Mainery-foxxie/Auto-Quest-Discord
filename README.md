@@ -117,11 +117,11 @@ seconds for timed tasks and counts for achievements.
 Platform quests (`ACHIEVEMENT_IN_PLATFORM`) can open Discord invites and refresh
 status through `/quests/{id}/in-platform/check`. Accept invites inside Discord.
 Activity launch links use the task's application IDs before the legacy
-application field. Desktop game, stream and in-game achievement quests open the
-HTTPS link in `cta_config`, falling back to the legacy application link. This
-opens the publisher or store page; start the installed game from there when
-needed. Opening a link never marks a quest complete. Unsupported destinations
-must be opened through Discord.
+application field. Other quest types open the HTTPS link in `cta_config`, falling
+back to the legacy application link. This opens the publisher or store page;
+start the installed game from there when needed. If a platform or Activity
+quest has no safe direct destination, `launch` opens Discord Quest Home instead
+of an arbitrary deep link. Opening a link never marks a quest complete.
 
 ## API cooldowns
 

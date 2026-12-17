@@ -512,7 +512,8 @@ pub fn safe_launch_target(raw: &str) -> Option<Url> {
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
     };
     let discord_path = matches!(parts.as_slice(), ["activities" | "quests", value] if id(value))
-        || matches!(parts.as_slice(), ["invite", value] if code(value));
+        || matches!(parts.as_slice(), ["invite", value] if code(value))
+        || matches!(parts.as_slice(), ["quest-home"]);
     let allowed = match url.scheme() {
         "https" => {
             (matches!(host, "discord.com" | "www.discord.com") && discord_path)
@@ -529,20 +530,24 @@ pub fn safe_launch_target(raw: &str) -> Option<Url> {
 }
 
 fn quest_launch_target(quest: &Quest) -> Option<Url> {
-    let raw = quest.launch_target()?;
     if matches!(
         quest.task.as_str(),
-        "PLAY_ON_DESKTOP" | "STREAM_ON_DESKTOP" | "ACHIEVEMENT_IN_GAME"
+        "ACHIEVEMENT_IN_PLATFORM" | "PLAY_ACTIVITY" | "ACHIEVEMENT_IN_ACTIVITY"
     ) {
-        let url = Url::parse(&raw).ok()?;
-        return (url.scheme() == "https"
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.port().is_none())
-        .then_some(url);
+        return quest
+            .launch_target()
+            .as_deref()
+            .and_then(safe_launch_target)
+            .or_else(|| Url::parse("https://discord.com/quest-home").ok());
     }
-    safe_launch_target(&raw)
+    let raw = quest.launch_target()?;
+    let url = Url::parse(&raw).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none())
+    .then_some(url)
 }
 
 fn open_target(target: &Url) -> Result<(), String> {
@@ -839,6 +844,40 @@ mod tests {
     }
 
     #[test]
+    fn launch_supports_publisher_links_for_other_quest_types() {
+        for task in ["WATCH_VIDEO", "PLAY_ON_XBOX", "PLAY_ON_PLAYSTATION"] {
+            let raw = json!({"id":"123","config":{"task_config_v2":{"tasks":{task:{"target":900}}},"cta_config":{"link":"https://store.steampowered.com/app/123/"}}});
+            let quest = parse_quest(raw).expect("quest");
+            assert_eq!(
+                quest_launch_target(&quest)
+                    .and_then(|url| url.host_str().map(str::to_owned))
+                    .as_deref(),
+                Some("store.steampowered.com"),
+                "{task}"
+            );
+        }
+    }
+
+    #[test]
+    fn platform_and_activity_launch_fall_back_to_quest_home() {
+        assert!(safe_launch_target("https://discord.com/quest-home").is_some());
+        let platform = parse_quest(json!({"id":"123","config":{"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_PLATFORM":{"target":1,"deep_link":"game-example://launch/entity"}}}}})).unwrap();
+        assert_eq!(
+            quest_launch_target(&platform)
+                .map(|url| url.to_string())
+                .as_deref(),
+            Some("https://discord.com/quest-home")
+        );
+        let activity = parse_quest(json!({"id":"123","config":{"application":{"id":"not-numeric"},"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_ACTIVITY":{"target":1,"applications":[]}}}}})).unwrap();
+        assert_eq!(
+            quest_launch_target(&activity)
+                .map(|url| url.to_string())
+                .as_deref(),
+            Some("https://discord.com/quest-home")
+        );
+    }
+
+    #[test]
     fn launch_rejects_commands_and_untrusted_urls() {
         assert!(safe_launch_target("https://discord.com/activities/123").is_some());
         assert!(safe_launch_target("discord://quests/123").is_some());
@@ -865,8 +904,11 @@ mod tests {
         ] {
             assert!(safe_launch_target(target).is_none(), "{target}");
             let raw = json!({"id":"123","config":{"task_config_v2":{"tasks":{"ACHIEVEMENT_IN_PLATFORM":{"target":1,"deep_link":target}}}}});
-            assert!(
-                quest_launch_target(&parse_quest(raw).unwrap()).is_none(),
+            assert_eq!(
+                quest_launch_target(&parse_quest(raw).unwrap())
+                    .map(|url| url.to_string())
+                    .as_deref(),
+                Some("https://discord.com/quest-home"),
                 "{target}"
             );
         }
