@@ -65,8 +65,8 @@ Files: mobile version manifests/locks, `mobile/README.md`, release notes.
 - [x] Bump mobile version to 0.1.1 and document settings/diagnostic limits.
 - [x] Review diff and run secret/config exclusion checks. Commit/push only intended
   source files to the approved build branch; preserve private config.
-- [ ] Build both platforms through the existing GitHub workflow. Download and
+- [x] Build both platforms through the existing GitHub workflow. Download and
   verify package IDs/version, architecture, signing state, CRC and private-file
   exclusions; run normal root checks on Windows/Linux/macOS.
-- [ ] Publish verified APK/IPA as mobile-v0.1.1 prerelease assets, verify public
+- [x] Publish verified APK/IPA as mobile-v0.1.1 prerelease assets, verify public
   links and matching checksums, then stop. Do not claim device or live login proof.
