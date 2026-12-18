@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Local Auto Quest interface",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,8 +1,9 @@
 # Discord Quest Runner
 
 A standalone Rust app that scans available Discord quests, optionally enrolls,
-and runs supported video and play tasks. It also opens supported Discord Activity
-and platform quest links. Completion always requires Discord's confirmation.
+and runs supported video and play tasks. It automatically opens enrolled Discord
+Activity and platform quests once per run. Completion always requires Discord's
+confirmation; gameplay and accepting invites still happen in the app.
 
 ## Run
 
@@ -46,9 +47,10 @@ git pull --ff-only
 cargo build --release --locked
 ```
 
-The source is entirely Rust. The previous runner and migration tooling were
+The quest engine and desktop CLI are entirely Rust. The previous runner and migration tooling were
 removed at the user's request; earlier versions remain available in Git history.
-Your `config.json` continues to use the same format.
+The mobile shell adds a bundled HTML/CSS/JavaScript interface. Your `config.json`
+continues to use the same format.
 
 ## Configuration
 
@@ -58,6 +60,7 @@ Your `config.json` continues to use the same format.
   "POLL_INTERVAL": 60,
   "HEARTBEAT_INTERVAL": 20,
   "AUTO_ACCEPT": true,
+  "AUTO_LAUNCH": true,
   "LOG_PROGRESS": true,
   "DEBUG": false
 }
@@ -72,6 +75,7 @@ Your `config.json` continues to use the same format.
 | `POLL_INTERVAL` | `60` | Seconds between quest scan ticks. |
 | `HEARTBEAT_INTERVAL` | `20` | Seconds between play/stream progress requests. |
 | `AUTO_ACCEPT` | `true` | Enroll eligible supported quests automatically. |
+| `AUTO_LAUNCH` | `true` | Open enrolled Activity/platform quests once per run; set `false` to open only on command. |
 | `LOG_PROGRESS` | `true` | Print server-reported progress. |
 | `DEBUG` | `false` | Accepted for compatibility with existing config files. |
 
@@ -104,15 +108,28 @@ session. A revoked token needs a new session; the runner cannot refresh it.
 | `--help` | Show CLI options. |
 | `--config FILE` | Read a different JSON config. |
 | `--check-config` | Validate locally without network access. |
-| `--once` | Authenticate and scan once, without enrolling or submitting progress. |
+| `--once` | Authenticate and scan once, without enrolling, launching or submitting progress. |
 | Quest number + Enter | Pause or resume that quest during an interactive run. |
-| `launch <number>` | Open the quest's game page, Discord Activity or invite. |
+| `launch <number>` | Open or retry the quest's game page, Discord Activity or invite. |
 | Ctrl+C | Stop the runner. |
 
 Video tasks, play/stream heartbeats, account scans and API cooldowns use separate
 schedules. New unknown task names remain visible as unsupported. Achievement
 quests require completing the actual activity. The displayed progress uses
 seconds for timed tasks and counts for achievements.
+
+With `AUTO_LAUNCH` enabled, enrolled `PLAY_ACTIVITY`, `ACHIEVEMENT_IN_ACTIVITY`
+and `ACHIEVEMENT_IN_PLATFORM` quests open automatically, including when the runner
+has no terminal input. Paused, restricted, unavailable, expired, completed and
+unenrolled quests do not open. Each quest gets one automatic attempt per run;
+scans, API cooldowns and pause/resume do not reopen it. A manual launch also counts
+as that attempt. Use `launch <number>` to retry a failed opening, or restart the
+runner for a new automatic attempt. Other quest types retain manual launch support.
+
+Links use your system browser or Discord client. Check that it is signed into the
+same Discord account as the runner: opening a link does not transfer the runner's
+credentials or proxy settings. Server scans continue for the configured account.
+An unavailable browser does not stop those scans or mark a quest complete.
 
 Platform quests (`ACHIEVEMENT_IN_PLATFORM`) can open Discord invites and refresh
 status through `/quests/{id}/in-platform/check`. Accept invites inside Discord.
@@ -122,6 +139,17 @@ back to the legacy application link. This opens the publisher or store page;
 start the installed game from there when needed. If a platform or Activity
 quest has no safe direct destination, `launch` opens Discord Quest Home instead
 of an arbitrary deep link. Opening a link never marks a quest complete.
+
+## Mobile app (Android and iOS)
+
+The shared mobile app lives in [`mobile/`](mobile/README.md). It wraps the Rust
+runner with account/config import, Start/Stop, quest progress, Pause/Resume and
+Open Quest. The Android build produces a development APK; the iOS build requires
+macOS/Xcode and produces an unsigned IPA unless you configure Apple signing.
+
+Mobile credentials stay in memory for the run. Keep the app open: background
+execution is not guaranteed. See the mobile README for installation/build
+requirements and the manually triggered `Mobile packages` workflow.
 
 ## API cooldowns
 

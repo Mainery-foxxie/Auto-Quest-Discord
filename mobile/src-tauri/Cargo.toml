@@ -1,0 +1,24 @@
+[package]
+name = "auto-quest-mobile"
+version = "0.1.2"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+
+[lib]
+name = "auto_quest_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+auto-quest = { path = "../..", features = ["mobile"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["sync"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

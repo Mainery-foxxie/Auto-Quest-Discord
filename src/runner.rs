@@ -10,7 +10,7 @@ use chrono::Utc;
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::{Mutex, mpsc, watch},
     task::JoinSet,
     time::{Instant, MissedTickBehavior},
 };
@@ -26,9 +26,53 @@ pub struct View {
     pub quest: Quest,
     pub status: String,
     pub paused: bool,
+    launch_attempted: bool,
 }
 
 pub type Views = Arc<Mutex<Vec<View>>>;
+
+#[derive(serde::Serialize)]
+pub struct QuestView {
+    pub number: usize,
+    pub account: String,
+    pub name: String,
+    pub reward: String,
+    pub task: String,
+    pub progress: f64,
+    pub target: f64,
+    pub status: String,
+    pub paused: bool,
+    pub completed: bool,
+    pub active: bool,
+    pub stopped: bool,
+    pub can_launch: bool,
+}
+
+/// Export display data only; raw quest responses may contain private metadata.
+pub async fn snapshot(views: &Views) -> Vec<QuestView> {
+    views
+        .lock()
+        .await
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.status != "unavailable")
+        .map(|(index, row)| QuestView {
+            number: index + 1,
+            account: row.account.clone(),
+            name: row.quest.name.clone(),
+            reward: row.quest.reward.clone(),
+            task: row.quest.task.clone(),
+            progress: row.quest.progress,
+            target: row.quest.target,
+            status: row.status.clone(),
+            paused: row.paused,
+            completed: row.quest.completed,
+            active: row.status != "stopped" && row.quest.active(Utc::now()),
+            stopped: row.status == "stopped",
+            can_launch: quest_launch_target(&row.quest).is_some(),
+        })
+        .collect()
+}
 
 #[derive(Clone)]
 struct Worker {
@@ -40,23 +84,74 @@ struct Worker {
 
 type JobResult = (String, Quest, Worker, Result<(String, Duration), String>);
 
+fn login_error(account: &str, status: u16) -> String {
+    if status == 401 {
+        format!("{account}: login rejected (HTTP 401); update the token")
+    } else {
+        format!(
+            "{account}: access denied (HTTP 403); check your account in Discord and your network or proxy"
+        )
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct ConnectionCheck {
+    pub account: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+/// Check account and quest access without enrolling, opening or progressing quests.
+pub async fn check_connection(config: Config) -> Vec<ConnectionCheck> {
+    let build = crate::api::build_number().await;
+    let mut results = Vec::new();
+    for (index, account) in config.accounts.iter().enumerate() {
+        let label = format!("Account {}", index + 1);
+        results.push(match Api::with_identity(account, build).await {
+            Ok(api) => check_account(&api, &label).await,
+            Err(message) => ConnectionCheck {
+                account: label,
+                ok: false,
+                message,
+            },
+        });
+    }
+    results
+}
+
+async fn check_account(api: &Api, label: &str) -> ConnectionCheck {
+    let check = async {
+        let username = match api.request(Method::GET, "/users/@me", None).await? {
+            Outcome::Data(user) => user["username"].as_str()
+                .filter(|name| !name.is_empty()).ok_or("Invalid account response from Discord")?.to_owned(),
+            Outcome::Rejected(status @ (401 | 403)) => return Err(login_error(label, status)),
+            Outcome::Rejected(status) => return Err(format!("Login HTTP {status}; try again later")),
+            Outcome::Deferred(delay) => return Err(format!("Login cooldown; retry in {:.0} seconds", delay.as_secs_f64().ceil())),
+        };
+        match api.request(Method::GET, "/quests/@me", None).await? {
+            Outcome::Data(body) => {
+                let quests = body.as_array().or_else(|| body.get("quests").and_then(Value::as_array))
+                    .ok_or("Login works, but Discord returned an invalid quest response")?;
+                Ok(format!("Connected as {username}; quest access works ({} quests).", quests.len()))
+            }
+            Outcome::Rejected(status) => Err(format!("Login works, but quest access returned HTTP {status}; check Discord and your network or proxy")),
+            Outcome::Deferred(delay) => Err(format!("Login works; quest cooldown, retry in {:.0} seconds", delay.as_secs_f64().ceil())),
+        }
+    }.await;
+    ConnectionCheck {
+        account: label.into(),
+        ok: check.is_ok(),
+        message: check.unwrap_or_else(|error: String| error),
+    }
+}
+
 pub fn log(account: &str, message: &str) {
     println!("{} [{account}] {message}", Utc::now().format("%H:%M:%S"));
 }
 
 pub async fn run(config: Config, once: bool) -> Result<(), String> {
-    let build = crate::api::build_number().await;
-    let config = Arc::new(config);
     let views: Views = Arc::new(Mutex::new(Vec::new()));
-    let mut accounts = JoinSet::new();
-    for index in 0..config.accounts.len() {
-        let (config, views) = (config.clone(), views.clone());
-        accounts.spawn(async move {
-            let api = Api::with_identity(&config.accounts[index], build).await?;
-            run_account(api, config, views, index, once).await
-        });
-    }
-    let (input_tx, mut input_rx) = mpsc::channel(16);
+    let (input_tx, input_rx) = mpsc::channel(16);
     let interactive = !once && std::io::stdin().is_terminal();
     if interactive {
         std::thread::spawn(move || {
@@ -72,24 +167,67 @@ pub async fn run(config: Config, once: bool) -> Result<(), String> {
     }
     let mut display = tokio::time::interval(Duration::from_secs(5));
     display.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut input_open = interactive;
+    let (errors, _errors) = watch::channel(None);
+    let run = run_controlled(config, once, views.clone(), input_rx, open_target, errors);
+    tokio::pin!(run);
+    loop {
+        tokio::select! {
+            result = &mut run => return result,
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = display.tick(), if interactive => show(&views).await,
+        }
+    }
+}
+
+/// Run inside an app runtime. Dropping this future cancels its account workers.
+pub async fn run_controlled(
+    config: Config,
+    once: bool,
+    views: Views,
+    input_rx: mpsc::Receiver<String>,
+    open: impl Fn(&Url) -> Result<(), String> + Clone + Send + Sync + 'static,
+    errors: watch::Sender<Option<String>>,
+) -> Result<(), String> {
+    let build = crate::api::build_number().await;
+    let config = Arc::new(config);
+    let mut accounts = JoinSet::new();
+    for index in 0..config.accounts.len() {
+        let (config, views, open) = (config.clone(), views.clone(), open.clone());
+        accounts.spawn(async move {
+            let api = Api::with_identity(&config.accounts[index], build)
+                .await
+                .map_err(|error| format!("Account {}: {error}", index + 1))?;
+            run_account(api, config, views, index, once, open).await
+        });
+    }
+    monitor_accounts(accounts, once, views, input_rx, open, errors).await
+}
+
+async fn monitor_accounts(
+    mut accounts: JoinSet<Result<(), String>>,
+    once: bool,
+    views: Views,
+    mut input_rx: mpsc::Receiver<String>,
+    open: impl Fn(&Url) -> Result<(), String> + Send + Sync,
+    errors: watch::Sender<Option<String>>,
+) -> Result<(), String> {
+    let mut input_open = !once;
     let mut failures = Vec::new();
     loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => break,
             result = accounts.join_next() => {
                 match result {
                     Some(Ok(Err(error))) => { log("ERROR", &error); failures.push(error); }
                     Some(Err(_)) => failures.push("Account worker stopped unexpectedly".into()),
                     _ => {}
                 }
+                if !failures.is_empty() { errors.send_replace(Some(failures.join("; "))); }
                 if accounts.is_empty() { break; }
             }
             line = input_rx.recv(), if input_open => {
-                if let Some(line) = line { handle_input(&line, &views).await; }
+                if let Some(line) = line { handle_input(&line, &views, &open).await; }
                 else { input_open = false; }
             }
-            _ = display.tick(), if interactive => show(&views).await,
         }
     }
     accounts.abort_all();
@@ -97,10 +235,7 @@ pub async fn run(config: Config, once: bool) -> Result<(), String> {
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(format!(
-            "{} account(s) failed; see status above",
-            failures.len()
-        ))
+        Err(failures.join("; "))
     }
 }
 
@@ -110,6 +245,7 @@ async fn run_account(
     views: Views,
     index: usize,
     once: bool,
+    open: impl Fn(&Url) -> Result<(), String> + Send + Sync,
 ) -> Result<(), String> {
     let label = format!("Account {}", index + 1);
     let mut account_name = label.clone();
@@ -128,7 +264,7 @@ async fn run_account(
             config.poll_interval.as_secs_f64()
         ),
     );
-    loop {
+    let result = async { loop {
         tokio::select! {
             _ = scan.tick() => {
                 if !logged_in {
@@ -139,7 +275,7 @@ async fn run_account(
                             log(&account_name, "Connected");
                         }
                         Ok(Outcome::Deferred(delay)) => log(&label, &format!("Login deferred for {:.1}s", delay.as_secs_f64())),
-                        Ok(Outcome::Rejected(401 | 403)) => return Err(format!("{label}: login rejected; update the token")),
+                        Ok(Outcome::Rejected(status @ (401 | 403))) => return Err(login_error(&label, status)),
                         Ok(Outcome::Rejected(status)) => log(&label, &format!("Login HTTP {status}; retry next scan")),
                         Err(error) => log(&label, &error),
                     }
@@ -165,7 +301,14 @@ async fn run_account(
                     if row.status != "unavailable" { row.status = if row.quest.completed { "done".into() } else { status }; }
                 }
             }
-            _ = tick.tick(), if logged_in && !once && jobs.is_empty() => {
+            _ = tick.tick(), if logged_in && !once => {
+                {
+                    let mut rows = views.lock().await;
+                    for worker in workers.values() {
+                        auto_launch(&mut rows[worker.row], &config, &open);
+                    }
+                }
+                if !jobs.is_empty() { continue; }
                 let mut due: Vec<_> = workers.iter().collect();
                 due.sort_by_key(|(_, w)| w.next);
                 for (qid, worker) in due {
@@ -185,7 +328,17 @@ async fn run_account(
                 }
             }
         }
+    } }.await;
+    if result.is_err() {
+        let mut rows = views.lock().await;
+        for worker in workers.values() {
+            let row = &mut rows[worker.row];
+            if row.quest.active(Utc::now()) && row.status != "unavailable" {
+                row.status = "stopped".into();
+            }
+        }
     }
+    result
 }
 
 async fn scan_quests(
@@ -257,6 +410,7 @@ async fn scan_quests(
                 quest: quest.clone(),
                 status: "queued".into(),
                 paused: false,
+                launch_attempted: false,
             });
             workers.insert(
                 quest.id.clone(),
@@ -328,6 +482,9 @@ async fn progress(
     if quest.kind() == TaskKind::Unsupported {
         return Ok((format!("unsupported: {}", quest.task), config.poll_interval));
     }
+    if quest.completed {
+        return Ok(("done".into(), config.poll_interval));
+    }
     if !worker.enrolled {
         if !config.auto_accept {
             return Ok(("not enrolled".into(), config.poll_interval));
@@ -347,6 +504,10 @@ async fn progress(
                 quest.enrolled_at = Some(Utc::now());
                 quest.refresh_progress(&status);
                 log(account, &format!("Enrolled: {}", quest.name));
+                return Ok((
+                    if quest.completed { "done" } else { "enrolled" }.into(),
+                    Duration::ZERO,
+                ));
             }
             result => {
                 return request_result(api, result, account, quest, config.poll_interval).await;
@@ -376,7 +537,7 @@ async fn progress(
             Value::Null,
         ),
         TaskKind::Achievement => {
-            return Ok(("launch / complete in app".into(), config.poll_interval));
+            return Ok(("complete in app; monitoring".into(), config.poll_interval));
         }
         TaskKind::Unsupported => {
             return Ok((format!("unsupported: {}", quest.task), config.poll_interval));
@@ -429,11 +590,10 @@ async fn progress(
 }
 
 async fn verify_login(api: &Api, account: &str) -> Result<(), String> {
-    if matches!(
-        api.request(Method::GET, "/users/@me", None).await,
-        Ok(Outcome::Rejected(401 | 403))
-    ) {
-        return Err(format!("{account}: login rejected; update the token"));
+    if let Ok(Outcome::Rejected(status @ (401 | 403))) =
+        api.request(Method::GET, "/users/@me", None).await
+    {
+        return Err(login_error(account, status));
     }
     Ok(())
 }
@@ -564,7 +724,49 @@ fn open_target(target: &Url) -> Result<(), String> {
         .map_err(|_| "Cannot open launch target; open the displayed Discord URL manually".into())
 }
 
-async fn handle_input(line: &str, views: &Views) {
+fn launch_quest(row: &mut View, open: &impl Fn(&Url) -> Result<(), String>) {
+    let Some(target) = quest_launch_target(&row.quest) else {
+        log(
+            &row.account,
+            "No supported launch target; open this quest in Discord",
+        );
+        return;
+    };
+    row.launch_attempted = true;
+    match open(&target) {
+        Ok(()) => log(
+            &row.account,
+            &format!(
+                "Opened {} in the system browser/client; check its Discord account, complete in-app steps; monitoring Discord",
+                row.quest.name
+            ),
+        ),
+        Err(error) => log(
+            &row.account,
+            &format!("{}: {error}; use launch <number> to retry", row.quest.name),
+        ),
+    }
+}
+
+fn auto_launch(row: &mut View, config: &Config, open: &impl Fn(&Url) -> Result<(), String>) {
+    if !config.auto_launch
+        || row.launch_attempted
+        || row.paused
+        || row.status == "unavailable"
+        || row.status.starts_with("restricted")
+        || !row.quest.enrolled()
+        || !row.quest.active(Utc::now())
+        || !matches!(
+            row.quest.task.as_str(),
+            "PLAY_ACTIVITY" | "ACHIEVEMENT_IN_ACTIVITY" | "ACHIEVEMENT_IN_PLATFORM"
+        )
+    {
+        return;
+    }
+    launch_quest(row, open);
+}
+
+async fn handle_input(line: &str, views: &Views, open: &impl Fn(&Url) -> Result<(), String>) {
     let mut parts = line.split_whitespace();
     let first = parts.next().unwrap_or("");
     let launch = matches!(first, "launch" | "l");
@@ -584,25 +786,15 @@ async fn handle_input(line: &str, views: &Views) {
         );
         return;
     };
-    if row.status == "unavailable" {
-        log(&row.account, "This quest is no longer available");
+    if matches!(row.status.as_str(), "unavailable" | "stopped") {
+        log(
+            &row.account,
+            "This quest is no longer running; reconnect the account",
+        );
         return;
     }
     if launch {
-        let Some(target) = quest_launch_target(&row.quest) else {
-            log(
-                &row.account,
-                "No supported launch target; open this quest in Discord",
-            );
-            return;
-        };
-        match open_target(&target) {
-            Ok(()) => log(
-                &row.account,
-                &format!("Opened {target}; waiting for Discord to confirm progress"),
-            ),
-            Err(error) => log(&row.account, &error),
-        }
+        launch_quest(row, open);
     } else if !row.quest.completed {
         row.paused = !row.paused;
         if !row.paused && row.status.starts_with("restricted") {
@@ -665,6 +857,150 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connection_check_reports_authentication_quest_access_and_cooldowns() {
+        for (replies, ok, detail) in [
+            (vec![(401, json!({}))], false, "401"),
+            (vec![(403, json!({}))], false, "403"),
+            (vec![(429, json!({"retry_after":95}))], false, "95"),
+            (vec![(200, json!({}))], false, "account response"),
+            (
+                vec![(200, json!({"username":"offline"})), (403, json!({}))],
+                false,
+                "quest access",
+            ),
+            (
+                vec![
+                    (200, json!({"username":"offline"})),
+                    (429, json!({"retry_after":95})),
+                ],
+                false,
+                "95",
+            ),
+            (
+                vec![(200, json!({"username":"offline"})), (200, json!({}))],
+                false,
+                "quest response",
+            ),
+            (
+                vec![
+                    (200, json!({"username":"offline"})),
+                    (200, json!({"quests":[]})),
+                ],
+                true,
+                "0 quests",
+            ),
+        ] {
+            let (api, server) = serve(replies).await;
+            let result = check_account(&api, "Account 1").await;
+            assert_eq!(result.ok, ok, "{}", result.message);
+            assert!(result.message.contains(detail), "{}", result.message);
+            assert!(!result.message.contains("offline-test"));
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn connection_check_uses_only_get_and_returns_no_raw_metadata() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            for (path, body) in [
+                (
+                    "/users/@me",
+                    json!({"username":"offline", "email":"private@example.com"}),
+                ),
+                (
+                    "/quests/@me",
+                    json!({"quests":[{"id":"one", "private":"metadata"}]}),
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 8192];
+                let n = socket.read(&mut bytes).await.unwrap();
+                assert!(String::from_utf8_lossy(&bytes[..n]).starts_with(&format!("GET {path} ")));
+                let body = body.to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let result = check_account(&api, "Account 1").await;
+        assert!(result.ok);
+        assert!(result.message.contains("1 quests"));
+        assert!(!serde_json::to_string(&result).unwrap().contains("private"));
+        server.await.unwrap();
+        let offline = check_account(&api, "Account 1").await;
+        assert!(!offline.ok);
+        assert!(offline.message.contains("connection"));
+    }
+
+    #[tokio::test]
+    async fn forbidden_login_is_distinct_from_an_invalid_token() {
+        for initial in [true, false] {
+            let (api, server) = serve(vec![(403, json!({}))]).await;
+            let error = if initial {
+                run_account(
+                    api,
+                    Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap()),
+                    Arc::new(Mutex::new(Vec::new())),
+                    0,
+                    true,
+                    open_target,
+                )
+                .await
+                .unwrap_err()
+            } else {
+                verify_login(&api, "Account 1").await.unwrap_err()
+            };
+            assert!(
+                error.contains("403"),
+                "Missing access-denied status: {error}"
+            );
+            assert!(
+                !error.contains("update the token"),
+                "403 misdiagnosed: {error}"
+            );
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_account_rows_are_not_reported_as_active_or_controllable() {
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[{"id":"one","config":{"task_config":{"tasks":{"ACHIEVEMENT_IN_ACTIVITY":{"target":4}}}}}]})),
+            (401, json!({})),
+            (401, json!({})),
+        ])
+        .await;
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let config = Arc::new(
+            Config::from_value(&json!({
+                "TOKENS":["offline-test"], "POLL_INTERVAL":0.01, "AUTO_ACCEPT":false
+            }))
+            .unwrap(),
+        );
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            run_account(api, config, views.clone(), 0, false, open_target),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        let rows = snapshot(&views).await;
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].active, "Stopped account still appears active");
+        handle_input("1", &views, &|_| panic!("Stopped quest launched")).await;
+        assert!(
+            !views.lock().await[0].paused,
+            "Stopped quest accepted a control"
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn once_returns_failure_when_login_or_scan_fails() {
         for replies in [
             vec![(500, json!({}))],
@@ -675,12 +1011,64 @@ mod tests {
             let (api, server) = serve(replies).await;
             let config = Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap());
             assert!(
-                run_account(api, config, Arc::new(Mutex::new(Vec::new())), 0, true)
-                    .await
-                    .is_err()
+                run_account(
+                    api,
+                    config,
+                    Arc::new(Mutex::new(Vec::new())),
+                    0,
+                    true,
+                    open_target
+                )
+                .await
+                .is_err()
             );
             server.await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn account_failure_is_visible_while_another_account_keeps_running() {
+        let (api, server) = serve(vec![(401, json!({}))]).await;
+        let config = Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap());
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let mut accounts = JoinSet::new();
+        accounts.spawn(run_account(
+            api,
+            config,
+            views.clone(),
+            0,
+            false,
+            open_target,
+        ));
+        let (release, keep_running) = tokio::sync::oneshot::channel();
+        accounts.spawn(async move {
+            let _ = keep_running.await;
+            Ok(())
+        });
+        let (_input, receiver) = mpsc::channel(16);
+        let (errors, mut observed) = tokio::sync::watch::channel(None);
+        let monitor = tokio::spawn(monitor_accounts(
+            accounts,
+            false,
+            views,
+            receiver,
+            open_target,
+            errors,
+        ));
+        tokio::time::timeout(Duration::from_secs(2), observed.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            observed.borrow().as_deref(),
+            Some("Account 1: login rejected (HTTP 401); update the token")
+        );
+        assert!(!monitor.is_finished());
+        release.send(()).unwrap();
+        let error = monitor.await.unwrap().unwrap_err();
+        assert!(error.contains("Account 1: login rejected (HTTP 401); update the token"));
+        assert!(!error.contains("offline-test"));
+        server.await.unwrap();
     }
 
     #[tokio::test]
@@ -698,6 +1086,7 @@ mod tests {
             quest: parse_quest(raw).unwrap(),
             status: "cooldown".into(),
             paused: false,
+            launch_attempted: true,
         }]));
         let mut workers = HashMap::from([(
             "one".to_owned(),
@@ -722,6 +1111,7 @@ mod tests {
             .unwrap();
         assert_eq!(views.lock().await.len(), 1);
         assert_ne!(views.lock().await[0].status, "unavailable");
+        assert!(views.lock().await[0].launch_attempted);
         server.await.unwrap();
     }
 
@@ -799,6 +1189,7 @@ mod tests {
             Arc::new(Mutex::new(Vec::new())),
             0,
             false,
+            open_target,
         ));
         tokio::time::timeout(Duration::from_secs(3), started_rx)
             .await
@@ -818,6 +1209,324 @@ mod tests {
         let now = Instant::now();
         scan.tick().await;
         assert_eq!(Instant::now() - now, Duration::from_secs(60));
+    }
+
+    #[tokio::test]
+    async fn achievement_enrollment_confirmation_stops_further_work() {
+        let (api, server) =
+            serve(vec![(200, json!({"completed_at":"2026-12-18T00:00:00Z"}))]).await;
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let mut quest = parse_quest(json!({"id":"one","config":{"task_config":{"tasks":{"ACHIEVEMENT_IN_ACTIVITY":{"target":4}}}}})).unwrap();
+        let mut worker = Worker {
+            row: 0,
+            next: Instant::now(),
+            enrolled: false,
+            stream_key: "unused".into(),
+        };
+        let (status, _) = progress(&api, &config, "offline", &mut quest, &mut worker)
+            .await
+            .unwrap();
+        assert!(quest.completed);
+        assert_eq!(status, "done");
+        server.await.unwrap();
+    }
+
+    fn activity_view(task: &str) -> View {
+        View {
+            account: "offline".into(),
+            quest: parse_quest(json!({
+                "id":"123",
+                "config":{
+                    "task_config_v2":{"tasks":{task:{
+                        "target":4,
+                        "applications":[{"id":"456"}],
+                        "deep_link":"https://discord.gg/quest-code"
+                    }}},
+                    "cta_config":{"link":"https://games.example/play"}
+                },
+                "user_status":{"enrolled_at":"2026-12-18T00:00:00Z"}
+            }))
+            .unwrap(),
+            status: "queued".into(),
+            paused: false,
+            launch_attempted: false,
+        }
+    }
+
+    #[test]
+    fn auto_launch_opens_each_eligible_quest_once_without_marking_completion() {
+        use std::cell::RefCell;
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        for (task, expected) in [
+            ("PLAY_ACTIVITY", "https://discord.com/activities/456"),
+            (
+                "ACHIEVEMENT_IN_ACTIVITY",
+                "https://discord.com/activities/456",
+            ),
+            ("ACHIEVEMENT_IN_PLATFORM", "https://discord.gg/quest-code"),
+        ] {
+            let mut row = activity_view(task);
+            row.quest.progress = row.quest.target;
+            let opened = RefCell::new(Vec::new());
+            let open = |target: &Url| {
+                opened.borrow_mut().push(target.to_string());
+                Ok(())
+            };
+            auto_launch(&mut row, &config, &open);
+            auto_launch(&mut row, &config, &open);
+            assert_eq!(*opened.borrow(), [expected], "{task}");
+            assert!(!row.quest.completed);
+        }
+    }
+
+    #[test]
+    fn auto_launch_skips_ineligible_or_disabled_quests() {
+        for condition in [
+            "paused",
+            "unenrolled",
+            "expired",
+            "completed",
+            "unavailable",
+            "restricted HTTP 403",
+            "disabled",
+            "WATCH_VIDEO",
+            "PLAY_ON_DESKTOP",
+            "ACHIEVEMENT_IN_GAME",
+            "UNKNOWN",
+        ] {
+            let task = if condition
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c == '_')
+            {
+                condition
+            } else {
+                "ACHIEVEMENT_IN_ACTIVITY"
+            };
+            let mut row = activity_view(task);
+            match condition {
+                "paused" => row.paused = true,
+                "unenrolled" => row.quest.enrolled_at = None,
+                "expired" => row.quest.expires_at = Some(Utc::now() - chrono::Duration::seconds(1)),
+                "completed" => row.quest.completed = true,
+                "unavailable" | "restricted HTTP 403" => row.status = condition.into(),
+                _ => {}
+            }
+            let config = Config::from_value(&json!({
+                "TOKENS":["offline-test"], "AUTO_LAUNCH":condition != "disabled"
+            }))
+            .unwrap();
+            auto_launch(&mut row, &config, &|_| panic!("Launched {condition}"));
+            assert!(!row.launch_attempted, "{condition}");
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_auto_launch_does_not_repeat_but_manual_retry_is_available() {
+        use std::cell::Cell;
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let mut row = activity_view("ACHIEVEMENT_IN_ACTIVITY");
+        let attempts = Cell::new(0);
+        let open = |_: &Url| {
+            attempts.set(attempts.get() + 1);
+            Err("Browser unavailable".into())
+        };
+        auto_launch(&mut row, &config, &open);
+        auto_launch(&mut row, &config, &open);
+        assert_eq!(attempts.get(), 1);
+        assert!(!row.quest.completed);
+        let views = Arc::new(Mutex::new(vec![row]));
+        handle_input("launch 1", &views, &open).await;
+        assert_eq!(attempts.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn manual_launch_prevents_duplicate_auto_launch() {
+        use std::cell::Cell;
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let views = Arc::new(Mutex::new(vec![activity_view("ACHIEVEMENT_IN_ACTIVITY")]));
+        let attempts = Cell::new(0);
+        let open = |_: &Url| {
+            attempts.set(attempts.get() + 1);
+            Ok(())
+        };
+        handle_input("launch 1", &views, &open).await;
+        auto_launch(&mut views.lock().await[0], &config, &open);
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn account_auto_launches_after_enrollment_without_stdin() {
+        let mut raw = activity_view("ACHIEVEMENT_IN_ACTIVITY").quest.raw;
+        raw["user_status"] = Value::Null;
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[raw]})),
+            (200, json!({"enrolled_at":"2026-12-18T00:00:00Z"})),
+        ])
+        .await;
+        let config = Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap());
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let (opened, mut received) = mpsc::unbounded_channel();
+        let account = tokio::spawn(run_account(
+            api,
+            config,
+            views.clone(),
+            0,
+            false,
+            move |target| {
+                opened.send(target.to_string()).unwrap();
+                Ok(())
+            },
+        ));
+        let result = tokio::time::timeout(Duration::from_secs(4), received.recv()).await;
+        account.abort();
+        let _ = account.await;
+        server.await.unwrap();
+        assert_eq!(
+            result.unwrap().as_deref(),
+            Some("https://discord.com/activities/456")
+        );
+        assert!(received.try_recv().is_err());
+        let rows = views.lock().await;
+        assert!(rows[0].quest.enrolled());
+        assert!(!rows[0].quest.completed);
+    }
+
+    #[tokio::test]
+    async fn auto_launch_does_not_wait_for_first_activity_progress() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+            sync::oneshot,
+        };
+        for (task, path, expected) in [
+            (
+                "PLAY_ACTIVITY",
+                "/quests/123/heartbeat",
+                "https://discord.com/activities/456",
+            ),
+            (
+                "ACHIEVEMENT_IN_PLATFORM",
+                "/quests/123/in-platform/check",
+                "https://discord.gg/quest-code",
+            ),
+        ] {
+            let mut raw = activity_view(task).quest.raw;
+            raw["user_status"] = Value::Null;
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+            let (started_tx, started_rx) = oneshot::channel();
+            let (scanned_tx, scanned_rx) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let mut started = Some(started_tx);
+                let mut scanned = Some(scanned_tx);
+                let mut scans_while_pending = 0;
+                let mut pending = Vec::new();
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut bytes = [0; 8192];
+                    let n = socket.read(&mut bytes).await.unwrap();
+                    let request = String::from_utf8_lossy(&bytes[..n]);
+                    let body = if request.starts_with("GET /users/@me ") {
+                        json!({"username":"offline"})
+                    } else if request.starts_with("POST /quests/123/enroll ") {
+                        json!({"enrolled_at":"2026-12-18T00:00:00Z"})
+                    } else if request.starts_with(&format!("POST {path} ")) {
+                        if let Some(tx) = started.take() {
+                            let _ = tx.send(());
+                        }
+                        pending.push(socket);
+                        continue;
+                    } else {
+                        assert!(request.starts_with("GET /quests/@me "));
+                        if started.is_none() {
+                            scans_while_pending += 1;
+                            if scans_while_pending >= 12 {
+                                if let Some(tx) = scanned.take() {
+                                    let _ = tx.send(());
+                                }
+                            }
+                        }
+                        json!({"quests":[raw]})
+                    };
+                    let body = body.to_string();
+                    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                }
+            });
+            let config = Arc::new(
+                Config::from_value(&json!({"TOKENS":["offline-test"],"POLL_INTERVAL":0.1}))
+                    .unwrap(),
+            );
+            let views = Arc::new(Mutex::new(Vec::new()));
+            let (opened, mut received) = mpsc::unbounded_channel();
+            let account = tokio::spawn(run_account(
+                api,
+                config,
+                views.clone(),
+                0,
+                false,
+                move |target| {
+                    opened.send(target.to_string()).unwrap();
+                    Ok(())
+                },
+            ));
+            let result = tokio::time::timeout(Duration::from_secs(5), async {
+                started_rx.await.unwrap();
+                let target = received.recv().await;
+                scanned_rx.await.unwrap();
+                target
+            })
+            .await;
+            account.abort();
+            server.abort();
+            let _ = account.await;
+            let _ = server.await;
+            assert_eq!(
+                result
+                    .expect("Launch waited for the pending progress response")
+                    .as_deref(),
+                Some(expected),
+                "{task}"
+            );
+            assert!(received.try_recv().is_err(), "Repeated launch for {task}");
+            let rows = views.lock().await;
+            assert!(rows[0].quest.enrolled());
+            assert!(!rows[0].quest.completed);
+        }
+    }
+
+    #[tokio::test]
+    async fn one_time_scan_never_opens_eligible_activity() {
+        let raw = activity_view("ACHIEVEMENT_IN_ACTIVITY").quest.raw;
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[raw]})),
+        ])
+        .await;
+        let config = Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap());
+        let views = Arc::new(Mutex::new(Vec::new()));
+        run_account(api, config, views, 0, true, |_| {
+            panic!("--once launched an Activity")
+        })
+        .await
+        .unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_snapshot_excludes_raw_payloads_and_keeps_stable_controls() {
+        let mut row = activity_view("ACHIEVEMENT_IN_ACTIVITY");
+        row.quest.raw["private_fixture"] = json!("never-export-this");
+        row.paused = true;
+        let views = Arc::new(Mutex::new(vec![row]));
+        let snapshot = snapshot(&views).await;
+        let data = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(data[0]["number"], 1);
+        assert_eq!(data[0]["paused"], true);
+        assert_eq!(data[0]["completed"], false);
+        assert_eq!(data[0]["can_launch"], true);
+        assert!(!data.to_string().contains("never-export-this"));
+        assert!(data[0].get("raw").is_none());
     }
 
     #[test]

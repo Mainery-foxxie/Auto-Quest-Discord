@@ -1,0 +1,83 @@
+name: Mobile packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - build/mobile-apk-ipa
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android build tools
+        run: |
+          android_cli="$ANDROID_HOME/cmdline-tools/latest/bin/android"
+          if [ -x "$android_cli" ]; then
+            for package in platforms/android-37.0 build-tools/37.0.0 ndk/28.2.13676358; do
+              "$android_cli" --no-metrics --sdk="$ANDROID_HOME" sdk install "$package"
+            done
+          else
+            sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
+          fi
+      - name: Select NDK
+        run: echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: npm ci --no-audit --no-fund
+        working-directory: mobile
+      - run: npm run tauri -- android init --ci --skip-targets-install
+        working-directory: mobile
+      - run: npm run android:build -- --ci
+        working-directory: mobile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auto-quest-android-arm64-debug
+          path: mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Install Apple project tools
+        run: brew install cocoapods xcodegen
+      - run: npm ci --no-audit --no-fund
+        working-directory: mobile
+      - run: npm run tauri -- ios init --ci --skip-targets-install
+        working-directory: mobile
+      - name: Build unsigned IPA
+        run: npm run ios:unsigned -- --ci
+        working-directory: mobile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auto-quest-ios-arm64-unsigned
+          path: mobile/src-tauri/gen/apple/build/**/*.ipa
+          if-no-files-found: error

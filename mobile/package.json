@@ -1,0 +1,16 @@
+{
+  "name": "auto-quest-mobile",
+  "version": "0.1.2",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node tests/ui.cjs",
+    "android:build": "tauri android build --apk --debug --target aarch64",
+    "ios:build": "tauri ios build",
+    "ios:unsigned": "tauri ios build --no-sign --target aarch64"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "playwright": "1.65.2"
+  }
+}

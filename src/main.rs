@@ -22,7 +22,7 @@ async fn entry() -> Result<(), String> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Auto Quest (Rust)\n\nUsage: auto-quest [--config FILE] [--check-config] [--once]\n\n--config FILE   Existing JSON config (default: config.json)\n--check-config  Validate locally without contacting Discord\n--once          Authenticate and scan once, without enrolling or sending progress\n\nDuring a run: number + Enter pauses/resumes; launch <number> opens a supported quest."
+                    "Auto Quest (Rust)\n\nUsage: auto-quest [--config FILE] [--check-config] [--once]\n\n--config FILE   Existing JSON config (default: config.json)\n--check-config  Validate locally without contacting Discord\n--once          Authenticate and scan once, without enrolling, launching or sending progress\n\nAUTO_LAUNCH opens enrolled Activity/platform quests once per run (default: true).\nComplete gameplay or accept invites in Discord; the runner monitors server confirmation.\nDuring a run: number + Enter pauses/resumes; launch <number> opens or retries a supported quest."
                 );
                 return Ok(());
             }

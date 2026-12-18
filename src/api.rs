@@ -1,18 +1,21 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+#[cfg(not(feature = "mobile"))]
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(not(feature = "mobile"))]
+use reqwest::Proxy;
 use reqwest::{
-    Client, Method, Proxy,
+    Client, Method,
     header::{AUTHORIZATION, HeaderMap, HeaderValue},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(any(test, not(feature = "mobile")))]
+use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
 
-use crate::{
-    config::Account,
-    identity::{self, Identity},
-    rate_limit::RateLimits,
-};
+#[cfg(not(feature = "mobile"))]
+use crate::identity::{self, Identity};
+use crate::{config::Account, rate_limit::RateLimits};
 
 pub enum Outcome {
     Data(Value),
@@ -37,6 +40,29 @@ impl Api {
             request_locks: Mutex::new(HashMap::new()),
         }
     }
+    #[cfg(feature = "mobile")]
+    pub fn new(account: &Account, _build: u64) -> Result<Self, String> {
+        let mut headers = HeaderMap::new();
+        let mut authorization = HeaderValue::from_bytes(account.token.as_bytes())
+            .map_err(|_| "Invalid token header")?;
+        authorization.set_sensitive(true);
+        headers.insert(AUTHORIZATION, authorization);
+        // Desktop client metadata can revoke a browser session token.
+        Ok(Self {
+            client: Client::builder()
+                .no_proxy()
+                .default_headers(headers)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|_| "Cannot initialize HTTP client")?,
+            base: "https://discord.com/api/v9".into(),
+            limits: Mutex::new(RateLimits::default()),
+            request_locks: Mutex::new(HashMap::new()),
+        })
+    }
+
+    #[cfg(not(feature = "mobile"))]
     pub fn new(account: &Account, build: u64) -> Result<Self, String> {
         Self::new_with_identity(
             account,
@@ -46,10 +72,19 @@ impl Api {
     }
 
     pub async fn with_identity(account: &Account, build: u64) -> Result<Self, String> {
-        let identity = identity::resolve(account.proxy.as_ref(), account.country.as_deref()).await;
-        Self::new_with_identity(account, build, &identity)
+        #[cfg(feature = "mobile")]
+        {
+            Self::new(account, build)
+        }
+        #[cfg(not(feature = "mobile"))]
+        {
+            let identity =
+                identity::resolve(account.proxy.as_ref(), account.country.as_deref()).await;
+            Self::new_with_identity(account, build, &identity)
+        }
     }
 
+    #[cfg(not(feature = "mobile"))]
     fn new_with_identity(
         account: &Account,
         build: u64,
@@ -198,6 +233,12 @@ impl Api {
     }
 }
 
+#[cfg(feature = "mobile")]
+pub async fn build_number() -> u64 {
+    0
+}
+
+#[cfg(not(feature = "mobile"))]
 pub async fn build_number() -> u64 {
     let Ok(client) = Client::builder().timeout(Duration::from_secs(8)).build() else {
         return 504649;
@@ -251,6 +292,62 @@ mod tests {
         net::TcpListener,
     };
 
+    #[cfg(feature = "mobile")]
+    #[tokio::test]
+    async fn mobile_requests_use_direct_connections_without_desktop_identity() {
+        for proxy in [None, Some(json!("http://127.0.0.1:1"))] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut api = Api::with_identity(
+                &Account {
+                    token: "offline-test".into(),
+                    proxy,
+                    country: Some("JP".into()),
+                },
+                695694,
+            )
+            .await
+            .unwrap();
+            api.base = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                for path in ["/users/@me", "/quests/@me"] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut bytes = Vec::new();
+                    while !bytes.windows(4).any(|part| part == b"\r\n\r\n") {
+                        let mut chunk = [0; 4096];
+                        let count = socket.read(&mut chunk).await.unwrap();
+                        assert!(count > 0);
+                        bytes.extend_from_slice(&chunk[..count]);
+                    }
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+                    let request = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+                    assert!(request.starts_with(&format!("get {path} ")));
+                    assert!(request.contains("\r\nauthorization: offline-test\r\n"));
+                    for header in [
+                        "x-super-properties",
+                        "x-discord-locale",
+                        "x-discord-timezone",
+                        "user-agent",
+                        "origin",
+                        "referer",
+                    ] {
+                        assert!(
+                            !request.contains(&format!("\r\n{header}:")),
+                            "Mobile sent {header}"
+                        );
+                    }
+                }
+            });
+            for path in ["/users/@me", "/quests/@me"] {
+                assert!(matches!(
+                    api.request(Method::GET, path, None).await.unwrap(),
+                    Outcome::Data(_)
+                ));
+            }
+            server.await.unwrap();
+        }
+    }
+
+    #[cfg(not(feature = "mobile"))]
     #[tokio::test]
     async fn client_properties_match_headers_across_requests() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
