@@ -205,7 +205,9 @@ element("check-connection").addEventListener("click", async () => {
   notify("Checking login and quest access…");
   try {
     const checks = await invoke("check_connection", { config });
-    notify(checks.map((check) => `${check.account}: ${check.message}`).join("\n"), checks.some((check) => !check.ok));
+    notify(checks.map((check) => check.message.startsWith(`${check.account}: `)
+      ? check.message
+      : `${check.account}: ${check.message}`).join("\n"), checks.some((check) => !check.ok));
   } catch (error) {
     notify(String(error.message ?? error), true);
   } finally {

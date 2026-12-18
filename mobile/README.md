@@ -5,9 +5,10 @@ token/config import, Start/Stop, active/all quest views, progress, Pause/Resume 
 Open Quest. No server or desktop installation is needed at runtime.
 
 Credentials are entered on the device and retained in memory for the current
-run. Config imports support the same account and proxy settings as the CLI. The
+run. Config imports support the CLI account settings. Mobile connections are direct;
+global and per-account proxy settings in imported files are ignored. The
 app package contains no saved account configuration. Start the app, enter your own
-separate Discord session token (or import your config), and tap **Start runner**.
+current Discord session token (or import your config), and tap **Start runner**.
 After stopping, enter/import credentials again to start another run.
 
 Version 0.1.1 adds **Show token**, **Check connection**, and **Settings** for scan
@@ -16,13 +17,21 @@ are shown in Settings; edits apply on the next start. Discord's cooldowns still
 take priority. These settings and credentials are not saved after closing the app.
 
 Use **Check connection** before starting to test login and quest access without
-enrolling, launching or progressing quests. It uses the same imported account and
-proxy configuration as Start and reports a result for each account. HTTP 401 means
+enrolling, launching or progressing quests. It uses the same account settings as
+Start and reports a result for each account. HTTP 401 means
 Discord rejected authentication; replace the session token. HTTP 403 means access
 was denied; open Discord to check the account and check your network/proxy. A 403
 alone does not prove that the token is invalid. The app cannot repair a revoked
 token or override Discord access restrictions. After a worker stops, its quest
 rows are saved results and no longer offer controls or count as active.
+
+Version 0.1.2 removes Windows desktop-client identity headers from mobile requests.
+In the reproduced failure, a fresh Chrome token passed the old Rust check and
+then became unauthorized. Minimal Rust requests kept the Chrome session valid.
+Mobile now uses that minimal request profile for both checks and running quests,
+without proxy lookup or desktop build-number discovery. It also fixes the repeated
+account label in connection errors. Tokens already revoked by Discord still need
+to be replaced with a current session token; email/password login happens in Discord.
 
 Keep the app open. Mobile operating systems may suspend it in the background or
 when the screen locks; continuous background operation is not implemented. After
@@ -119,13 +128,15 @@ and synthetic Tauri responses; it sends no Discord requests or live credentials.
 It also delays old status responses across a successful connection check to verify
 that stale login and bridge errors cannot replace the new result.
 
-## Version 0.1.1 downloads
+## Version 0.1.2 downloads
 
 Download the updated APK or unsigned IPA from the
-[mobile 0.1.1 release](https://github.com/Mainery-foxxie/Auto-Quest-Discord/releases/tag/mobile-v0.1.1).
+[mobile 0.1.2 release](https://github.com/Mainery-foxxie/Auto-Quest-Discord/releases/tag/mobile-v0.1.2).
 The APK retains the signing certificate used for the published 0.1.0 APK so it can
 update that installation. The IPA still requires Apple signing and provisioning.
-Physical-device installation and live account behavior remain unverified.
+Physical-device installation remains unverified. The login repair was checked
+with a real account through read-only requests on Windows; that does not establish
+quest progress or native phone behavior.
 
 ## Version 0.1.0 build results
 

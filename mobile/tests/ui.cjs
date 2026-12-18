@@ -4,6 +4,32 @@ const fs = require('node:fs');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
 
+async function connectionCheckShowsAccountLabelOnce(browser) {
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.__TAURI__ = {core: {invoke: async (command) => {
+        if (command === 'runner_status') return {running: false, quests: [], error: null};
+        if (command === 'check_connection') return [{
+          account: 'Account 1',
+          ok: false,
+          message: 'Account 1: login rejected (HTTP 401); update the token'
+        }];
+        throw new Error(`Unexpected command: ${command}`);
+      }}};
+    });
+    await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href);
+    await page.locator('#token').fill('synthetic-fixture-token');
+    await page.getByRole('button', {name: 'Check connection'}).click();
+    assert.equal(
+      await page.locator('#message').innerText(),
+      'Account 1: login rejected (HTTP 401); update the token'
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkResultSurvivesDelayedStatus(browser) {
   for (const fail of [false, true]) {
     const page = await browser.newPage();
@@ -52,6 +78,7 @@ async function checkResultSurvivesDelayedStatus(browser) {
 async function main() {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
+    await connectionCheckShowsAccountLabelOnce(browser);
     await checkResultSurvivesDelayedStatus(browser);
     const page = await browser.newPage({viewport: {width: 390, height: 844}});
     page.setDefaultTimeout(4000);
@@ -99,14 +126,14 @@ async function main() {
     await page.evaluate(() => { window.fixture.checkPending = true; });
     await page.getByRole('button', {name: 'Check connection'}).click();
     assert.equal(await page.locator('#start').isDisabled(), true);
-    await page.evaluate(() => window.finishCheck());
+    await page.evaluate(() => { window.fixture.checkPending = false; window.finishCheck(); });
     await page.getByText(/Access denied \(HTTP 403\)/).waitFor();
     assert.equal(await page.locator('#token').inputValue(), 'offline-fixture');
     const checked = await page.evaluate(() => window.fixture.calls.find(c => c.command === 'check_connection'));
     assert.equal(checked.args.config.POLL_INTERVAL, 90);
     assert.equal(checked.args.config.HEARTBEAT_INTERVAL, 25);
     assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.command === 'start_runner').length), 0);
-    await page.locator('#config-file').setInputFiles({name: 'config.json', mimeType: 'application/json', buffer: Buffer.from('\ufeff{"TOKENS":["offline-import"],"POLL_INTERVAL":120,"HEARTBEAT_INTERVAL":1.5,"AUTO_LAUNCH":false}')});
+    await page.locator('#config-file').setInputFiles({name: 'config.json', mimeType: 'application/json', buffer: Buffer.from('\ufeff{"TOKENS":["offline-import"],"PROXY":"http://proxy.example:8080","POLL_INTERVAL":120,"HEARTBEAT_INTERVAL":1.5,"AUTO_LAUNCH":false}')});
     await page.getByText('Configuration imported for this run.', {exact: false}).waitFor();
     assert.equal(await page.locator('#poll-interval').inputValue(), '120');
     assert.equal(await page.locator('#heartbeat-interval').inputValue(), '1.5');

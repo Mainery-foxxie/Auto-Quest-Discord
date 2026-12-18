@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "auto-quest-mobile"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "auto-quest",
  "serde",

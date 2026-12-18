@@ -46,13 +46,27 @@ struct Status {
     quests: Vec<QuestView>,
 }
 
+fn mobile_config(mut config: Value) -> Result<Config, String> {
+    if let Some(object) = config.as_object_mut() {
+        object.remove("PROXY");
+        if let Some(accounts) = object.get_mut("ACCOUNTS").and_then(Value::as_array_mut) {
+            for account in accounts {
+                if let Some(account) = account.as_object_mut() {
+                    account.remove("proxy");
+                }
+            }
+        }
+    }
+    Config::from_value(&config)
+}
+
 #[tauri::command]
 async fn start_runner(
     config: Value,
     app: tauri::AppHandle,
     session: State<'_, Mutex<Session>>,
 ) -> Result<(), String> {
-    let config = Config::from_value(&config)?;
+    let config = mobile_config(config)?;
     let mut session = session.lock().await;
     if session.checking {
         return Err("Wait for the connection check to finish".into());
@@ -96,7 +110,7 @@ async fn check_connection(
     config: Value,
     session: State<'_, Mutex<Session>>,
 ) -> Result<Vec<runner::ConnectionCheck>, String> {
-    let config = Config::from_value(&config)?;
+    let config = mobile_config(config)?;
     {
         let mut session = session.lock().await;
         if session.checking
@@ -188,6 +202,34 @@ pub fn run() {
 mod tests {
     use super::*;
     use tokio::sync::oneshot;
+
+    #[test]
+    fn mobile_imports_ignore_global_and_account_proxies() {
+        let config = mobile_config(serde_json::json!({
+            "PROXY":"not-a-proxy",
+            "ACCOUNTS":[
+                {"token":"offline-first", "proxy":"socks5://127.0.0.1:1", "country":"JP"},
+                {"token":"offline-second", "proxy":true}
+            ],
+            "POLL_INTERVAL":75,
+            "HEARTBEAT_INTERVAL":25
+        }))
+        .unwrap();
+        assert_eq!(config.accounts.len(), 2);
+        assert!(
+            config
+                .accounts
+                .iter()
+                .all(|account| account.proxy.is_none())
+        );
+        assert_eq!(config.accounts[0].token, "offline-first");
+        assert_eq!(config.accounts[0].country.as_deref(), Some("JP"));
+        assert_eq!(config.poll_interval.as_secs(), 75);
+        assert_eq!(config.heartbeat_interval.as_secs(), 25);
+        assert!(
+            mobile_config(serde_json::json!({"TOKENS":["offline"], "POLL_INTERVAL":0})).is_err()
+        );
+    }
 
     struct Cancelled(Option<oneshot::Sender<()>>);
 
