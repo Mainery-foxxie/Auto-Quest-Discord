@@ -9,6 +9,7 @@ let polling = false;
 let rendered = "";
 let busy = false;
 let lastError = null;
+let statusGeneration = 0;
 const timings = [["poll-interval", "POLL_INTERVAL", 60], ["heartbeat-interval", "HEARTBEAT_INTERVAL", 20]];
 
 function notify(text, error = false) {
@@ -23,6 +24,7 @@ function maskToken(show = false) {
 }
 
 function setBusy(value) {
+  if (value) statusGeneration++;
   busy = value;
   for (const control of element("start-form").querySelectorAll("input, button")) control.disabled = value;
 }
@@ -121,16 +123,19 @@ function render() {
 }
 
 async function refresh() {
-  if (polling) return;
+  if (polling || busy) return;
   polling = true;
+  const generation = statusGeneration;
   try {
-    status = await invoke("runner_status");
+    const nextStatus = await invoke("runner_status");
+    if (generation !== statusGeneration) return;
+    status = nextStatus;
     if (status.error && status.error !== lastError) notify(status.error, true);
     if (!status.error && lastError && message.classList.contains("error") && message.textContent === lastError) notify("");
     lastError = status.error ?? null;
     render();
   } catch (error) {
-    notify(String(error.message ?? error), true);
+    if (generation === statusGeneration) notify(String(error.message ?? error), true);
   } finally {
     polling = false;
   }
@@ -224,15 +229,16 @@ element("start-form").addEventListener("submit", async (event) => {
     element("session-timing").textContent = `Scans every ${config.POLL_INTERVAL}s; heartbeats every ${config.HEARTBEAT_INTERVAL}s. Discord's cooldowns take priority.`;
     element("import-state").textContent = "No configuration imported.";
     notify("Runner started. Connecting to Discord…");
-    await refresh();
   } catch (error) {
     notify(String(error.message ?? error), true);
   } finally {
     setBusy(false);
+    await refresh();
   }
 });
 
 element("stop").addEventListener("click", async () => {
+  statusGeneration++;
   element("stop").disabled = true;
   try {
     await invoke("stop_runner");

@@ -63,7 +63,7 @@ Files: `mobile/src-tauri/src/lib.rs`, `mobile/ui/{index.html,app.js,style.css}`,
 Files: mobile version manifests/locks, `mobile/README.md`, release notes.
 
 - [x] Bump mobile version to 0.1.1 and document settings/diagnostic limits.
-- [ ] Review diff and run secret/config exclusion checks. Commit/push only intended
+- [x] Review diff and run secret/config exclusion checks. Commit/push only intended
   source files to the approved build branch; preserve private config.
 - [ ] Build both platforms through the existing GitHub workflow. Download and
   verify package IDs/version, architecture, signing state, CRC and private-file

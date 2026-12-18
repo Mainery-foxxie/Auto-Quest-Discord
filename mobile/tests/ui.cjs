@@ -4,9 +4,55 @@ const fs = require('node:fs');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
 
+async function checkResultSurvivesDelayedStatus(browser) {
+  for (const fail of [false, true]) {
+    const page = await browser.newPage();
+    try {
+      await page.addInitScript((fail) => {
+        let firstStatus = true;
+        window.cleanStatusCalls = 0;
+        window.__TAURI__ = {core: {invoke: async (command) => {
+          if (command === 'runner_status') {
+            if (firstStatus) {
+              firstStatus = false;
+              return new Promise((resolve, reject) => {
+                window.finishStatus = () => fail
+                  ? reject(new Error('Old bridge request failed'))
+                  : resolve({running: false, quests: [], error: 'Old login rejected (HTTP 401)'});
+              });
+            }
+            window.cleanStatusCalls++;
+            return {running: false, quests: [], error: null};
+          }
+          if (command === 'check_connection') {
+            return [{account: 'Account 1', ok: true, message: 'Connected; quest access works.'}];
+          }
+          throw new Error(`Unexpected command: ${command}`);
+        }}};
+      }, fail);
+      await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href);
+      await page.waitForFunction(() => typeof window.finishStatus === 'function');
+      await page.locator('#token').fill('replacement-fixture');
+      await page.getByRole('button', {name: 'Check connection'}).click();
+      await page.getByText('Account 1: Connected; quest access works.', {exact: true}).waitFor();
+      await page.evaluate(async () => {
+        window.finishStatus();
+        await new Promise(requestAnimationFrame);
+      });
+      assert.equal(await page.locator('#message').innerText(), 'Account 1: Connected; quest access works.', 'An old status response replaced the connection result');
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForFunction(() => window.cleanStatusCalls > 0);
+      assert.equal(await page.locator('#message').innerText(), 'Account 1: Connected; quest access works.', 'A clean poll erased the connection result');
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
+    await checkResultSurvivesDelayedStatus(browser);
     const page = await browser.newPage({viewport: {width: 390, height: 844}});
     page.setDefaultTimeout(4000);
     const errors = [];

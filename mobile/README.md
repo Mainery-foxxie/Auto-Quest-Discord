@@ -116,6 +116,16 @@ The second check uses the host's Tauri prerequisites and checks the shared app
 code; an Android or iOS build is still required to validate the target platform.
 The browser regression uses Playwright with an installed Chrome (`channel: chrome`)
 and synthetic Tauri responses; it sends no Discord requests or live credentials.
+It also delays old status responses across a successful connection check to verify
+that stale login and bridge errors cannot replace the new result.
+
+## Version 0.1.1 downloads
+
+Download the updated APK or unsigned IPA from the
+[mobile 0.1.1 release](https://github.com/Mainery-foxxie/Auto-Quest-Discord/releases/tag/mobile-v0.1.1).
+The APK retains the signing certificate used for the published 0.1.0 APK so it can
+update that installation. The IPA still requires Apple signing and provisioning.
+Physical-device installation and live account behavior remain unverified.
 
 ## Version 0.1.0 build results
 
