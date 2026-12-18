@@ -98,7 +98,7 @@ impl Config {
 
 fn parse_proxy(value: Option<&Value>, field: &str) -> Result<Option<Value>, String> {
     match value {
-        None | Some(Value::Null) => Ok(None),
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
         Some(Value::String(proxy)) if proxy.is_empty() => Ok(None),
         Some(Value::String(proxy)) => {
             validate_proxy(proxy)?;
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn empty_global_proxy_means_no_proxy() {
-        for proxy in [Value::Null, json!(""), json!({})] {
+        for proxy in [Value::Null, json!(false), json!(""), json!({})] {
             let config = Config::from_value(&json!({"TOKEN_DISCORD": "fixture", "PROXY": proxy}))
                 .expect("empty proxy");
             assert_eq!(config.accounts[0].proxy, None);
