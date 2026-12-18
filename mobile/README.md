@@ -100,7 +100,7 @@ node --check ui/app.js
 The second check uses the host's Tauri prerequisites and checks the shared app
 code; an Android or iOS build is still required to validate the target platform.
 
-## Local build result
+## Build results
 
 The current Windows build produced
 `dist/Auto-Quest-0.1.0-android-arm64-debug.apk` (186,764,800 bytes). Its SHA256 is
@@ -115,5 +115,11 @@ so installation, native file selection, external opening and live account behavi
 on a phone remain unverified. Generated Tauri/Gradle dependencies report
 deprecation warnings; the pinned Gradle 9 build succeeds.
 
-No IPA has been built yet: this host has no macOS/Xcode. The macOS workflow and
-unsigned build command are prepared; their successful iOS execution is pending.
+The macOS workflow also produced
+`dist/Auto-Quest-0.1.0-ios-arm64-unsigned.ipa` (3,526,358 bytes). Its SHA256 is
+`FF4F62EA0D37107729CE277C3608C79327220B6BD288D435C6DA757AEB4CA8EA`.
+The bundle ID, version, ZIP integrity, ARM64 device executable and iOS 15 minimum
+were checked. It contains no code signature, provisioning profile or saved config.
+Apple signing is required before installing it on an ordinary iPhone or iPad.
+The verified IPA is also available in the
+[GitHub build artifact](https://github.com/Mainery-foxxie/Auto-Quest-Discord/actions/runs/50219843565/artifacts/17191679252).
