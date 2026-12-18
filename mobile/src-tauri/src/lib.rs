@@ -16,6 +16,7 @@ struct Session {
     views: Views,
     error: Option<String>,
     account_errors: Option<watch::Receiver<Option<String>>>,
+    checking: bool,
 }
 
 impl Drop for Session {
@@ -33,6 +34,8 @@ impl Session {
             let _ = task.await;
         }
         self.input = None;
+        self.error = None;
+        self.account_errors = None;
     }
 }
 
@@ -51,6 +54,9 @@ async fn start_runner(
 ) -> Result<(), String> {
     let config = Config::from_value(&config)?;
     let mut session = session.lock().await;
+    if session.checking {
+        return Err("Wait for the connection check to finish".into());
+    }
     if session
         .task
         .as_ref()
@@ -83,6 +89,30 @@ async fn start_runner(
         errors,
     )));
     Ok(())
+}
+
+#[tauri::command]
+async fn check_connection(
+    config: Value,
+    session: State<'_, Mutex<Session>>,
+) -> Result<Vec<runner::ConnectionCheck>, String> {
+    let config = Config::from_value(&config)?;
+    {
+        let mut session = session.lock().await;
+        if session.checking
+            || session
+                .task
+                .as_ref()
+                .is_some_and(|task| !task.is_finished())
+        {
+            return Err("Stop the runner and wait for any connection check to finish first".into());
+        }
+        session.stop().await;
+        session.checking = true;
+    }
+    let results = runner::check_connection(config).await;
+    session.lock().await.checking = false;
+    Ok(results)
 }
 
 #[tauri::command]
@@ -145,6 +175,7 @@ pub fn run() {
         .manage(Mutex::new(Session::default()))
         .invoke_handler(tauri::generate_handler![
             start_runner,
+            check_connection,
             stop_runner,
             runner_status,
             control_quest
@@ -208,5 +239,16 @@ mod tests {
                 "Stop returned before cancellation"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn stopping_clears_old_account_errors_for_connection_rechecks() {
+        let mut session = Session::default();
+        let (_errors, observed) = watch::channel(Some("Old login rejection".to_owned()));
+        session.error = Some("Old task failure".into());
+        session.account_errors = Some(observed);
+        session.stop().await;
+        assert!(session.error.is_none());
+        assert!(session.account_errors.is_none());
     }
 }

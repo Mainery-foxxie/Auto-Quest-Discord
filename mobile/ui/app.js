@@ -7,10 +7,39 @@ let status = { running: false, quests: [] };
 let showAll = false;
 let polling = false;
 let rendered = "";
+let busy = false;
+let lastError = null;
+const timings = [["poll-interval", "POLL_INTERVAL", 60], ["heartbeat-interval", "HEARTBEAT_INTERVAL", 20]];
 
 function notify(text, error = false) {
   message.textContent = text;
   message.classList.toggle("error", error);
+}
+
+function maskToken(show = false) {
+  element("token").type = show ? "text" : "password";
+  element("show-token").textContent = show ? "Hide token" : "Show token";
+  element("show-token").setAttribute("aria-pressed", String(show));
+}
+
+function setBusy(value) {
+  busy = value;
+  for (const control of element("start-form").querySelectorAll("input, button")) control.disabled = value;
+}
+
+function configuration() {
+  const token = element("token");
+  if (!importedConfig && !token.value.trim()) {
+    token.setCustomValidity("Enter your session token or import a configuration.");
+  }
+  const config = { ...(importedConfig ?? { TOKENS: [token.value.trim()] }), AUTO_ACCEPT: element("auto-accept").checked, AUTO_LAUNCH: element("auto-launch").checked };
+  for (const [id, key] of timings) {
+    const input = element(id);
+    const seconds = input.valueAsNumber;
+    input.setCustomValidity(Number.isFinite(seconds) && seconds > 0 ? "" : "Enter a number of seconds greater than zero.");
+    config[key] = seconds;
+  }
+  return element("start-form").reportValidity() ? config : null;
 }
 
 async function invoke(command, args = {}) {
@@ -33,7 +62,7 @@ function render() {
   element("setup").hidden = status.running;
   element("session-controls").hidden = !status.running;
   const active = status.quests.filter((quest) => quest.active);
-  element("quest-count").textContent = `${active.length} active`;
+  element("quest-count").textContent = status.running ? `${active.length} active` : status.quests.length ? "Saved results" : "0 active";
   const quests = showAll ? status.quests : active;
   const key = JSON.stringify([status.running, showAll, quests]);
   if (key === rendered) return;
@@ -53,8 +82,8 @@ function render() {
     row.append(progress);
     const unit = quest.task.startsWith("ACHIEVEMENT") ? "milestones" : "seconds";
     row.append(textNode("p", `${Math.floor(quest.progress)} / ${Math.floor(quest.target)} ${unit}`, "progress-label"));
-    row.append(textNode("p", quest.completed ? "Completed by Discord" : quest.paused ? "Paused" : quest.status, "status"));
-    if (status.running && quest.active) {
+    row.append(textNode("p", quest.completed ? "Completed by Discord" : quest.stopped ? "Saved result · Account stopped" : !status.running ? "Saved result · Runner stopped" : quest.paused ? "Paused" : quest.status, "status"));
+    if (status.running && quest.active && !quest.stopped) {
       const actions = document.createElement("div");
       actions.className = "actions";
       const control = (label, launch) => {
@@ -96,7 +125,9 @@ async function refresh() {
   polling = true;
   try {
     status = await invoke("runner_status");
-    if (status.error) notify(status.error, true);
+    if (status.error && status.error !== lastError) notify(status.error, true);
+    if (!status.error && lastError && message.classList.contains("error") && message.textContent === lastError) notify("");
+    lastError = status.error ?? null;
     render();
   } catch (error) {
     notify(String(error.message ?? error), true);
@@ -113,9 +144,22 @@ element("config-file").addEventListener("change", async (event) => {
     if (file.size > 1024 * 1024) throw new Error("Choose a configuration smaller than 1 MB.");
     const config = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
     if (!config || Array.isArray(config) || typeof config !== "object") throw new Error("Choose a JSON configuration object.");
+    for (const [, key] of timings) {
+      if (key in config && (typeof config[key] !== "number" || !Number.isFinite(config[key]) || config[key] <= 0)) throw new Error("Invalid timing setting.");
+    }
+    for (const key of ["AUTO_ACCEPT", "AUTO_LAUNCH"]) {
+      if (key in config && typeof config[key] !== "boolean") throw new Error("Invalid checkbox setting.");
+    }
     importedConfig = config;
     element("token").value = "";
     element("token").setCustomValidity("");
+    element("token").setAttribute("aria-invalid", "false");
+    maskToken();
+    for (const [id, key, fallback] of timings) {
+      element(id).value = config[key] ?? fallback;
+      element(id).setCustomValidity("");
+      element(id).setAttribute("aria-invalid", "false");
+    }
     element("auto-accept").checked = config.AUTO_ACCEPT ?? true;
     element("auto-launch").checked = config.AUTO_LAUNCH ?? true;
     element("import-state").textContent = "Configuration imported for this run. Nothing is saved to the app.";
@@ -133,30 +177,58 @@ element("token").addEventListener("input", () => {
     element("import-state").textContent = "Using the session token entered above.";
   }
   element("token").setCustomValidity("");
+  element("token").setAttribute("aria-invalid", "false");
+});
+
+element("show-token").addEventListener("click", () => maskToken(element("token").type === "password"));
+for (const [id] of timings) {
+  element(id).addEventListener("input", () => {
+    element(id).setCustomValidity("");
+    element(id).setAttribute("aria-invalid", "false");
+  });
+}
+element("start-form").addEventListener("invalid", (event) => {
+  event.target.setAttribute("aria-invalid", "true");
+  if (event.target.closest("details")) element("settings").open = true;
+}, true);
+
+element("check-connection").addEventListener("click", async () => {
+  if (busy) return;
+  const config = configuration();
+  if (!config) return;
+  setBusy(true);
+  notify("Checking login and quest access…");
+  try {
+    const checks = await invoke("check_connection", { config });
+    notify(checks.map((check) => `${check.account}: ${check.message}`).join("\n"), checks.some((check) => !check.ok));
+  } catch (error) {
+    notify(String(error.message ?? error), true);
+  } finally {
+    setBusy(false);
+  }
 });
 
 element("start-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (busy) return;
   const token = element("token");
-  if (!importedConfig && !token.value.trim()) {
-    token.setCustomValidity("Enter your session token or import a configuration.");
-    token.reportValidity();
-    token.focus();
-    return;
-  }
-  const config = { ...(importedConfig ?? { TOKENS: [token.value.trim()] }), AUTO_ACCEPT: element("auto-accept").checked, AUTO_LAUNCH: element("auto-launch").checked };
-  element("start").disabled = true;
+  const config = configuration();
+  if (!config) return;
+  setBusy(true);
   try {
     await invoke("start_runner", { config });
     token.value = "";
+    maskToken();
     importedConfig = null;
+    lastError = null;
+    element("session-timing").textContent = `Scans every ${config.POLL_INTERVAL}s; heartbeats every ${config.HEARTBEAT_INTERVAL}s. Discord's cooldowns take priority.`;
     element("import-state").textContent = "No configuration imported.";
     notify("Runner started. Connecting to Discord…");
     await refresh();
   } catch (error) {
     notify(String(error.message ?? error), true);
   } finally {
-    element("start").disabled = false;
+    setBusy(false);
   }
 });
 

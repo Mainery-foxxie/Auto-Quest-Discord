@@ -10,6 +10,20 @@ app package contains no saved account configuration. Start the app, enter your o
 separate Discord session token (or import your config), and tap **Start runner**.
 After stopping, enter/import credentials again to start another run.
 
+Version 0.1.1 adds **Show token**, **Check connection**, and **Settings** for scan
+and heartbeat intervals (60 and 20 seconds by default). Imported timing values
+are shown in Settings; edits apply on the next start. Discord's cooldowns still
+take priority. These settings and credentials are not saved after closing the app.
+
+Use **Check connection** before starting to test login and quest access without
+enrolling, launching or progressing quests. It uses the same imported account and
+proxy configuration as Start and reports a result for each account. HTTP 401 means
+Discord rejected authentication; replace the session token. HTTP 403 means access
+was denied; open Discord to check the account and check your network/proxy. A 403
+alone does not prove that the token is invalid. The app cannot repair a revoked
+token or override Discord access restrictions. After a worker stops, its quest
+rows are saved results and no longer offer controls or count as active.
+
 Keep the app open. Mobile operating systems may suspend it in the background or
 when the screen locks; continuous background operation is not implemented. After
 Open Quest switches to Discord or a browser, return to Auto Quest to continue
@@ -95,12 +109,15 @@ configuration, icons, frontend and lockfiles are checked in.
 cargo test --locked --manifest-path ../Cargo.toml
 cargo check --locked --manifest-path src-tauri/Cargo.toml
 node --check ui/app.js
+npm test
 ```
 
 The second check uses the host's Tauri prerequisites and checks the shared app
 code; an Android or iOS build is still required to validate the target platform.
+The browser regression uses Playwright with an installed Chrome (`channel: chrome`)
+and synthetic Tauri responses; it sends no Discord requests or live credentials.
 
-## Build results
+## Version 0.1.0 build results
 
 The current Windows build produced
 `dist/Auto-Quest-0.1.0-android-arm64-debug.apk` (186,764,800 bytes). Its SHA256 is

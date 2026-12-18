@@ -44,6 +44,7 @@ pub struct QuestView {
     pub paused: bool,
     pub completed: bool,
     pub active: bool,
+    pub stopped: bool,
     pub can_launch: bool,
 }
 
@@ -66,7 +67,8 @@ pub async fn snapshot(views: &Views) -> Vec<QuestView> {
             status: row.status.clone(),
             paused: row.paused,
             completed: row.quest.completed,
-            active: row.quest.active(Utc::now()),
+            active: row.status != "stopped" && row.quest.active(Utc::now()),
+            stopped: row.status == "stopped",
             can_launch: quest_launch_target(&row.quest).is_some(),
         })
         .collect()
@@ -81,6 +83,67 @@ struct Worker {
 }
 
 type JobResult = (String, Quest, Worker, Result<(String, Duration), String>);
+
+fn login_error(account: &str, status: u16) -> String {
+    if status == 401 {
+        format!("{account}: login rejected (HTTP 401); update the token")
+    } else {
+        format!(
+            "{account}: access denied (HTTP 403); check your account in Discord and your network or proxy"
+        )
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct ConnectionCheck {
+    pub account: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+/// Check account and quest access without enrolling, opening or progressing quests.
+pub async fn check_connection(config: Config) -> Vec<ConnectionCheck> {
+    let build = crate::api::build_number().await;
+    let mut results = Vec::new();
+    for (index, account) in config.accounts.iter().enumerate() {
+        let label = format!("Account {}", index + 1);
+        results.push(match Api::with_identity(account, build).await {
+            Ok(api) => check_account(&api, &label).await,
+            Err(message) => ConnectionCheck {
+                account: label,
+                ok: false,
+                message,
+            },
+        });
+    }
+    results
+}
+
+async fn check_account(api: &Api, label: &str) -> ConnectionCheck {
+    let check = async {
+        let username = match api.request(Method::GET, "/users/@me", None).await? {
+            Outcome::Data(user) => user["username"].as_str()
+                .filter(|name| !name.is_empty()).ok_or("Invalid account response from Discord")?.to_owned(),
+            Outcome::Rejected(status @ (401 | 403)) => return Err(login_error(label, status)),
+            Outcome::Rejected(status) => return Err(format!("Login HTTP {status}; try again later")),
+            Outcome::Deferred(delay) => return Err(format!("Login cooldown; retry in {:.0} seconds", delay.as_secs_f64().ceil())),
+        };
+        match api.request(Method::GET, "/quests/@me", None).await? {
+            Outcome::Data(body) => {
+                let quests = body.as_array().or_else(|| body.get("quests").and_then(Value::as_array))
+                    .ok_or("Login works, but Discord returned an invalid quest response")?;
+                Ok(format!("Connected as {username}; quest access works ({} quests).", quests.len()))
+            }
+            Outcome::Rejected(status) => Err(format!("Login works, but quest access returned HTTP {status}; check Discord and your network or proxy")),
+            Outcome::Deferred(delay) => Err(format!("Login works; quest cooldown, retry in {:.0} seconds", delay.as_secs_f64().ceil())),
+        }
+    }.await;
+    ConnectionCheck {
+        account: label.into(),
+        ok: check.is_ok(),
+        message: check.unwrap_or_else(|error: String| error),
+    }
+}
 
 pub fn log(account: &str, message: &str) {
     println!("{} [{account}] {message}", Utc::now().format("%H:%M:%S"));
@@ -201,7 +264,7 @@ async fn run_account(
             config.poll_interval.as_secs_f64()
         ),
     );
-    loop {
+    let result = async { loop {
         tokio::select! {
             _ = scan.tick() => {
                 if !logged_in {
@@ -212,7 +275,7 @@ async fn run_account(
                             log(&account_name, "Connected");
                         }
                         Ok(Outcome::Deferred(delay)) => log(&label, &format!("Login deferred for {:.1}s", delay.as_secs_f64())),
-                        Ok(Outcome::Rejected(401 | 403)) => return Err(format!("{label}: login rejected; update the token")),
+                        Ok(Outcome::Rejected(status @ (401 | 403))) => return Err(login_error(&label, status)),
                         Ok(Outcome::Rejected(status)) => log(&label, &format!("Login HTTP {status}; retry next scan")),
                         Err(error) => log(&label, &error),
                     }
@@ -265,7 +328,17 @@ async fn run_account(
                 }
             }
         }
+    } }.await;
+    if result.is_err() {
+        let mut rows = views.lock().await;
+        for worker in workers.values() {
+            let row = &mut rows[worker.row];
+            if row.quest.active(Utc::now()) && row.status != "unavailable" {
+                row.status = "stopped".into();
+            }
+        }
     }
+    result
 }
 
 async fn scan_quests(
@@ -517,11 +590,10 @@ async fn progress(
 }
 
 async fn verify_login(api: &Api, account: &str) -> Result<(), String> {
-    if matches!(
-        api.request(Method::GET, "/users/@me", None).await,
-        Ok(Outcome::Rejected(401 | 403))
-    ) {
-        return Err(format!("{account}: login rejected; update the token"));
+    if let Ok(Outcome::Rejected(status @ (401 | 403))) =
+        api.request(Method::GET, "/users/@me", None).await
+    {
+        return Err(login_error(account, status));
     }
     Ok(())
 }
@@ -714,8 +786,11 @@ async fn handle_input(line: &str, views: &Views, open: &impl Fn(&Url) -> Result<
         );
         return;
     };
-    if row.status == "unavailable" {
-        log(&row.account, "This quest is no longer available");
+    if matches!(row.status.as_str(), "unavailable" | "stopped") {
+        log(
+            &row.account,
+            "This quest is no longer running; reconnect the account",
+        );
         return;
     }
     if launch {
@@ -782,6 +857,150 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connection_check_reports_authentication_quest_access_and_cooldowns() {
+        for (replies, ok, detail) in [
+            (vec![(401, json!({}))], false, "401"),
+            (vec![(403, json!({}))], false, "403"),
+            (vec![(429, json!({"retry_after":95}))], false, "95"),
+            (vec![(200, json!({}))], false, "account response"),
+            (
+                vec![(200, json!({"username":"offline"})), (403, json!({}))],
+                false,
+                "quest access",
+            ),
+            (
+                vec![
+                    (200, json!({"username":"offline"})),
+                    (429, json!({"retry_after":95})),
+                ],
+                false,
+                "95",
+            ),
+            (
+                vec![(200, json!({"username":"offline"})), (200, json!({}))],
+                false,
+                "quest response",
+            ),
+            (
+                vec![
+                    (200, json!({"username":"offline"})),
+                    (200, json!({"quests":[]})),
+                ],
+                true,
+                "0 quests",
+            ),
+        ] {
+            let (api, server) = serve(replies).await;
+            let result = check_account(&api, "Account 1").await;
+            assert_eq!(result.ok, ok, "{}", result.message);
+            assert!(result.message.contains(detail), "{}", result.message);
+            assert!(!result.message.contains("offline-test"));
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn connection_check_uses_only_get_and_returns_no_raw_metadata() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            for (path, body) in [
+                (
+                    "/users/@me",
+                    json!({"username":"offline", "email":"private@example.com"}),
+                ),
+                (
+                    "/quests/@me",
+                    json!({"quests":[{"id":"one", "private":"metadata"}]}),
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 8192];
+                let n = socket.read(&mut bytes).await.unwrap();
+                assert!(String::from_utf8_lossy(&bytes[..n]).starts_with(&format!("GET {path} ")));
+                let body = body.to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let result = check_account(&api, "Account 1").await;
+        assert!(result.ok);
+        assert!(result.message.contains("1 quests"));
+        assert!(!serde_json::to_string(&result).unwrap().contains("private"));
+        server.await.unwrap();
+        let offline = check_account(&api, "Account 1").await;
+        assert!(!offline.ok);
+        assert!(offline.message.contains("connection"));
+    }
+
+    #[tokio::test]
+    async fn forbidden_login_is_distinct_from_an_invalid_token() {
+        for initial in [true, false] {
+            let (api, server) = serve(vec![(403, json!({}))]).await;
+            let error = if initial {
+                run_account(
+                    api,
+                    Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap()),
+                    Arc::new(Mutex::new(Vec::new())),
+                    0,
+                    true,
+                    open_target,
+                )
+                .await
+                .unwrap_err()
+            } else {
+                verify_login(&api, "Account 1").await.unwrap_err()
+            };
+            assert!(
+                error.contains("403"),
+                "Missing access-denied status: {error}"
+            );
+            assert!(
+                !error.contains("update the token"),
+                "403 misdiagnosed: {error}"
+            );
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_account_rows_are_not_reported_as_active_or_controllable() {
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[{"id":"one","config":{"task_config":{"tasks":{"ACHIEVEMENT_IN_ACTIVITY":{"target":4}}}}}]})),
+            (401, json!({})),
+            (401, json!({})),
+        ])
+        .await;
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let config = Arc::new(
+            Config::from_value(&json!({
+                "TOKENS":["offline-test"], "POLL_INTERVAL":0.01, "AUTO_ACCEPT":false
+            }))
+            .unwrap(),
+        );
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            run_account(api, config, views.clone(), 0, false, open_target),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        let rows = snapshot(&views).await;
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].active, "Stopped account still appears active");
+        handle_input("1", &views, &|_| panic!("Stopped quest launched")).await;
+        assert!(
+            !views.lock().await[0].paused,
+            "Stopped quest accepted a control"
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn once_returns_failure_when_login_or_scan_fails() {
         for replies in [
             vec![(500, json!({}))],
@@ -842,12 +1061,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             observed.borrow().as_deref(),
-            Some("Account 1: login rejected; update the token")
+            Some("Account 1: login rejected (HTTP 401); update the token")
         );
         assert!(!monitor.is_finished());
         release.send(()).unwrap();
         let error = monitor.await.unwrap().unwrap_err();
-        assert!(error.contains("Account 1: login rejected; update the token"));
+        assert!(error.contains("Account 1: login rejected (HTTP 401); update the token"));
         assert!(!error.contains("offline-test"));
         server.await.unwrap();
     }

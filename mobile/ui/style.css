@@ -38,7 +38,12 @@ section { margin-block-end: 1.75rem; }
 .hint { font-size: .875rem; margin-block: .5rem 1rem; }
 form { margin-block-start: 1.25rem; }
 label { display: block; font-weight: 600; margin-block-end: .375rem; }
-input[type="password"], input[type="text"] { inline-size: 100%; min-block-size: 3rem; padding: .75rem; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .375rem; caret-color: var(--accent); }
+input[type="password"], input[type="text"], input[type="number"] { inline-size: 100%; min-block-size: 3rem; padding: .75rem; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .375rem; caret-color: var(--accent); }
+input[aria-invalid="true"] { border-color: var(--error); }
+#show-token { margin-block-start: .5rem; }
+details { margin-block: 1.25rem; border-block: 1px solid var(--line); }
+summary { padding-block: .75rem; min-block-size: 3rem; font-weight: 650; cursor: pointer; }
+details input[type="number"] { margin-block-end: 1rem; font-variant-numeric: tabular-nums; }
 button, .import-button { font: inherit; font-weight: 600; min-block-size: 3rem; padding: .625rem 1rem; border: 1px solid var(--accent); border-radius: .375rem; color: var(--accent); background: var(--surface); cursor: pointer; touch-action: manipulation; }
 button.primary { inline-size: 100%; background: var(--accent); color: var(--accent-ink); }
 button.secondary { border-color: var(--line); color: var(--ink); }
@@ -55,7 +60,7 @@ legend { font-weight: 650; margin-block-end: .375rem; }
 .check-row { display: flex; align-items: center; gap: .75rem; min-block-size: 3rem; }
 .check-row input { inline-size: 1.25rem; block-size: 1.25rem; flex: 0 0 auto; }
 .check-row label { margin: 0; padding-block: .625rem; font-weight: 400; cursor: pointer; }
-#message { margin-block-end: 1.25rem; color: var(--muted); }
+#message { margin-block-end: 1.25rem; color: var(--muted); white-space: pre-line; }
 #message:empty { display: none; }
 #message.error { color: var(--error); }
 .filters { display: flex; gap: .5rem; margin-block: 1rem; }
