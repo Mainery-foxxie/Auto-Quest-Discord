@@ -1,0 +1,212 @@
+use std::sync::Arc;
+
+use auto_quest::{
+    config::Config,
+    runner::{self, QuestView, Views},
+};
+use serde_json::Value;
+use tauri::State;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::{Mutex, mpsc, watch};
+
+#[derive(Default)]
+struct Session {
+    task: Option<tokio::task::JoinHandle<Result<(), String>>>,
+    input: Option<mpsc::Sender<String>>,
+    views: Views,
+    error: Option<String>,
+    account_errors: Option<watch::Receiver<Option<String>>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+}
+
+impl Session {
+    async fn stop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.input = None;
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Status {
+    running: bool,
+    error: Option<String>,
+    quests: Vec<QuestView>,
+}
+
+#[tauri::command]
+async fn start_runner(
+    config: Value,
+    app: tauri::AppHandle,
+    session: State<'_, Mutex<Session>>,
+) -> Result<(), String> {
+    let config = Config::from_value(&config)?;
+    let mut session = session.lock().await;
+    if session
+        .task
+        .as_ref()
+        .is_some_and(|task| !task.is_finished())
+    {
+        return Err("Runner is already active; stop it before starting again".into());
+    }
+    if let Some(task) = session.task.take() {
+        let _ = task.await;
+    }
+    let (input, receiver) = mpsc::channel(16);
+    let (errors, account_errors) = watch::channel(None);
+    let views: Views = Arc::new(Mutex::new(Vec::new()));
+    session.views = views.clone();
+    session.input = Some(input);
+    session.error = None;
+    session.account_errors = Some(account_errors);
+    session.task = Some(tokio::spawn(runner::run_controlled(
+        config,
+        false,
+        views,
+        receiver,
+        move |url| {
+            app.opener()
+                .open_url(url.as_str(), None::<&str>)
+                .map_err(|_| {
+                    "Cannot open this quest; check that a browser or Discord is installed".into()
+                })
+        },
+        errors,
+    )));
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_runner(session: State<'_, Mutex<Session>>) -> Result<(), String> {
+    session.lock().await.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn runner_status(session: State<'_, Mutex<Session>>) -> Result<Status, String> {
+    let mut session = session.lock().await;
+    if session.task.as_ref().is_some_and(|task| task.is_finished()) {
+        let result = session.task.take().unwrap().await;
+        session.error = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(error),
+            Err(_) => Some("Runner stopped unexpectedly; start it again".into()),
+        };
+        session.input = None;
+    }
+    Ok(Status {
+        running: session.task.is_some(),
+        error: session.error.clone().or_else(|| {
+            session
+                .account_errors
+                .as_ref()
+                .and_then(|errors| errors.borrow().clone())
+        }),
+        quests: runner::snapshot(&session.views).await,
+    })
+}
+
+#[tauri::command]
+async fn control_quest(
+    number: usize,
+    launch: bool,
+    session: State<'_, Mutex<Session>>,
+) -> Result<(), String> {
+    let session = session.lock().await;
+    let rows = session.views.lock().await;
+    if number == 0 || number > rows.len() {
+        return Err("Quest is no longer available; refresh the list".into());
+    }
+    drop(rows);
+    let input = session.input.as_ref().ok_or("Start the runner first")?;
+    let command = if launch {
+        format!("launch {number}")
+    } else {
+        number.to_string()
+    };
+    input
+        .try_send(command)
+        .map_err(|_| "Runner is busy; try the control again".into())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(Mutex::new(Session::default()))
+        .invoke_handler(tauri::generate_handler![
+            start_runner,
+            stop_runner,
+            runner_status,
+            control_quest
+        ])
+        .run(tauri::generate_context!())
+        .expect("Cannot start Auto Quest");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::oneshot;
+
+    struct Cancelled(Option<oneshot::Sender<()>>);
+
+    impl Drop for Cancelled {
+        fn drop(&mut self) {
+            if let Some(sender) = self.0.take() {
+                let _ = sender.send(());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_session_cancels_its_running_task() {
+        let (started, ready) = oneshot::channel();
+        let (cancelled, stopped) = oneshot::channel();
+        let mut session = Session::default();
+        session.task = Some(tokio::spawn(async move {
+            let _cancelled = Cancelled(Some(cancelled));
+            let _ = started.send(());
+            std::future::pending().await
+        }));
+        ready.await.unwrap();
+        drop(session);
+        tokio::time::timeout(std::time::Duration::from_secs(1), stopped)
+            .await
+            .expect("Session left the runner detached")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stop_waits_for_cancellation_and_allows_another_session() {
+        let mut session = Session::default();
+        for _ in 0..2 {
+            let (started, ready) = oneshot::channel();
+            let (cancelled, mut stopped) = oneshot::channel();
+            let (input, _receiver) = mpsc::channel(16);
+            session.input = Some(input);
+            session.task = Some(tokio::spawn(async move {
+                let _cancelled = Cancelled(Some(cancelled));
+                let _ = started.send(());
+                std::future::pending().await
+            }));
+            ready.await.unwrap();
+            session.stop().await;
+            assert!(session.task.is_none());
+            assert!(session.input.is_none());
+            assert!(
+                stopped.try_recv().is_ok(),
+                "Stop returned before cancellation"
+            );
+        }
+    }
+}

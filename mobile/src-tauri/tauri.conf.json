@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Auto Quest",
+  "version": "0.1.0",
+  "identifier": "io.github.maineryfoxxie.autoquest",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Auto Quest", "width": 440, "height": 820 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "Utility",
+    "shortDescription": "Run and monitor your Discord quests",
+    "iOS": { "minimumSystemVersion": "15.0" },
+    "android": { "minSdkVersion": 26 }
+  }
+}

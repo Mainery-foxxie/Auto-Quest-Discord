@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "title": "Auto Quest mobile",
+  "extensions": {
+    "darkPalette": {
+      "ground": "#111e2c", "surface": "#1b2c40", "ink": "#eef4fa",
+      "muted": "#bbcbdc", "line": "#627d97", "accent": "#9bcefa",
+      "accent-ink": "#102c46", "soft": "#283f58", "success": "#237653",
+      "error": "#ffb4ae"
+    },
+    "motion": [{"name": "state-color", "value": "200ms ease-out", "purpose": "Running state color; disabled by reduced-motion preference."}],
+    "focus": "3px solid accent, offset 3px",
+    "layout": "Single column, 48rem maximum, safe-area insets, wrapping quest actions."
+  },
+  "components": [],
+  "narrative": {
+    "overview": "A compact utility screen for account setup, running state and server-confirmed quest progress. Extracted from mobile/ui/style.css.",
+    "dos": ["Keep status and Stop visible during a run.", "Wrap names, errors and actions at narrow widths."],
+    "donts": ["Do not persist credentials in browser storage.", "Do not imply background execution is guaranteed."]
+  }
+}

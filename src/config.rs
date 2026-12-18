@@ -7,6 +7,7 @@ pub struct Config {
     pub poll_interval: Duration,
     pub heartbeat_interval: Duration,
     pub auto_accept: bool,
+    pub auto_launch: bool,
     pub log_progress: bool,
     pub debug: bool,
 }
@@ -80,6 +81,7 @@ impl Config {
             poll_interval: parse_interval(v, "POLL_INTERVAL", 60)?,
             heartbeat_interval: parse_interval(v, "HEARTBEAT_INTERVAL", 20)?,
             auto_accept: parse_bool(v, "AUTO_ACCEPT", true)?,
+            auto_launch: parse_bool(v, "AUTO_LAUNCH", true)?,
             log_progress: parse_bool(v, "LOG_PROGRESS", true)?,
             debug: parse_bool(v, "DEBUG", false)?,
         })
@@ -180,6 +182,7 @@ mod tests {
             assert_eq!(config.poll_interval, Duration::from_secs(60));
             assert_eq!(config.heartbeat_interval, Duration::from_secs(20));
             assert!(config.auto_accept);
+            assert!(config.auto_launch);
             assert!(config.log_progress);
             assert!(!config.debug);
         }
@@ -277,12 +280,13 @@ mod tests {
         let config = Config::from_value(&json!({
             "TOKEN_DISCORD": "fixture",
             "POLL_INTERVAL": 0.125, "HEARTBEAT_INTERVAL": 1.5,
-            "AUTO_ACCEPT": false, "LOG_PROGRESS": false, "DEBUG": true
+            "AUTO_ACCEPT": false, "AUTO_LAUNCH": false, "LOG_PROGRESS": false, "DEBUG": true
         }))
         .expect("explicit options");
         assert_eq!(config.poll_interval, Duration::from_millis(125));
         assert_eq!(config.heartbeat_interval, Duration::from_millis(1500));
         assert!(!config.auto_accept);
+        assert!(!config.auto_launch);
         assert!(!config.log_progress);
         assert!(config.debug);
     }
@@ -331,7 +335,7 @@ mod tests {
             assert!(!error.is_empty());
             assert!(!error.contains("fixture-secret"));
         }
-        for field in ["AUTO_ACCEPT", "LOG_PROGRESS", "DEBUG"] {
+        for field in ["AUTO_ACCEPT", "AUTO_LAUNCH", "LOG_PROGRESS", "DEBUG"] {
             for invalid in [Value::Null, json!(0), json!("false"), json!([])] {
                 let mut value = json!({"TOKEN_DISCORD": "fixture-secret"});
                 value[field] = invalid;

@@ -24,6 +24,7 @@ fn help_does_not_require_config_or_network() {
         .unwrap();
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("--check-config"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("AUTO_LAUNCH"));
 }
 
 #[test]

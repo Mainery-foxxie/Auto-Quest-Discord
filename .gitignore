@@ -18,3 +18,14 @@ target/
 quest_debug.json
 .state/
 /auto-quest.exe
+
+# Mobile builds and local signing material
+mobile/node_modules/
+mobile/src-tauri/target/
+mobile/src-tauri/gen/
+mobile/dist/
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+local.properties
