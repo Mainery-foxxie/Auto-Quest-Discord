@@ -13,6 +13,15 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - name: arm64
+            rust_target: aarch64-linux-android
+            tauri_target: aarch64
+          - name: armv7
+            rust_target: armv7-linux-androideabi
+            tauri_target: armv7
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,7 +38,7 @@ jobs:
           packages: platform-tools
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ matrix.rust_target }}
       - name: Install Android build tools
         run: |
           android_cli="$ANDROID_HOME/cmdline-tools/latest/bin/android"
@@ -46,11 +55,11 @@ jobs:
         working-directory: mobile
       - run: npm run tauri -- android init --ci --skip-targets-install
         working-directory: mobile
-      - run: npm run android:build -- --ci
+      - run: npm run tauri -- android build --apk --debug --target ${{ matrix.tauri_target }} --ci
         working-directory: mobile
       - uses: actions/upload-artifact@v4
         with:
-          name: auto-quest-android-arm64-debug
+          name: auto-quest-android-${{ matrix.name }}-debug
           path: mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 

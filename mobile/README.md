@@ -4,6 +4,9 @@ The Android and iOS apps run the existing Rust engine locally. The interface has
 token/config import, Start/Stop, active/all quest views, progress, Pause/Resume and
 Open Quest. No server or desktop installation is needed at runtime.
 
+The Android release provides separate ARM64 and ARMv7 32-bit debug APKs. Choose
+the ARM64 file for current 64-bit phones and ARMv7 for older 32-bit devices.
+
 Credentials are entered on the device and retained in memory for the current
 run. The Accounts editor supports multiple account objects, legacy `TOKENS`, and
 single `TOKEN_DISCORD` imports. Each account can have its own optional country
