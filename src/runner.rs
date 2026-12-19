@@ -1,8 +1,8 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::{BufRead, IsTerminal, Write},
     process::Command,
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex, OnceLock},
     time::Duration,
 };
 
@@ -30,6 +30,44 @@ pub struct View {
 }
 
 pub type Views = Arc<Mutex<Vec<View>>>;
+
+const MAX_LOG_ENTRIES: usize = 200;
+static LOGS: OnceLock<StdMutex<VecDeque<LogEntry>>> = OnceLock::new();
+
+#[derive(Clone, serde::Serialize)]
+pub struct LogEntry {
+    pub timestamp: String,
+    pub account: String,
+    pub message: String,
+}
+
+fn logs() -> &'static StdMutex<VecDeque<LogEntry>> {
+    LOGS.get_or_init(|| StdMutex::new(VecDeque::new()))
+}
+
+pub fn recent_logs() -> Vec<LogEntry> {
+    logs()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .cloned()
+        .collect()
+}
+
+pub fn clear_logs() {
+    logs()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+pub struct ScanStatus {
+    pub last_success: Option<i64>,
+    pub problem: Option<String>,
+}
+
+type Scans = watch::Sender<Vec<ScanStatus>>;
 
 #[derive(serde::Serialize)]
 pub struct QuestView {
@@ -84,6 +122,16 @@ struct Worker {
 
 type JobResult = (String, Quest, Worker, Result<(String, Duration), String>);
 
+fn heartbeat_payload(quest: &Quest, worker: &Worker, terminal: bool) -> Option<Value> {
+    if quest.task.starts_with("STREAM_") {
+        Some(json!({"stream_key":worker.stream_key,"terminal":terminal}))
+    } else {
+        quest
+            .application_id()
+            .map(|application_id| json!({"application_id":application_id,"terminal":terminal}))
+    }
+}
+
 fn login_error(account: &str, status: u16) -> String {
     if status == 401 {
         format!("{account}: login rejected (HTTP 401); update the token")
@@ -124,17 +172,23 @@ async fn check_account(api: &Api, label: &str) -> ConnectionCheck {
         let username = match api.request(Method::GET, "/users/@me", None).await? {
             Outcome::Data(user) => user["username"].as_str()
                 .filter(|name| !name.is_empty()).ok_or("Invalid account response from Discord")?.to_owned(),
-            Outcome::Rejected(status @ (401 | 403)) => return Err(login_error(label, status)),
-            Outcome::Rejected(status) => return Err(format!("Login HTTP {status}; try again later")),
+            Outcome::Rejected(rejection @ crate::api::ApiRejection { status: 401 | 403, .. }) => {
+                return Err(login_error(label, rejection.status));
+            }
+            Outcome::Rejected(rejection) => {
+                return Err(format!("Login HTTP {}; try again later", rejection.status));
+            }
             Outcome::Deferred(delay) => return Err(format!("Login cooldown; retry in {:.0} seconds", delay.as_secs_f64().ceil())),
         };
         match api.request(Method::GET, "/quests/@me", None).await? {
             Outcome::Data(body) => {
                 let quests = body.as_array().or_else(|| body.get("quests").and_then(Value::as_array))
                     .ok_or("Login works, but Discord returned an invalid quest response")?;
-                Ok(format!("Connected as {username}; quest access works ({} quests).", quests.len()))
+                let count = quests.len();
+                let noun = if count == 1 { "quest" } else { "quests" };
+                Ok(format!("{username}: loaded {count} {noun} (read-only). Quest actions were not tested."))
             }
-            Outcome::Rejected(status) => Err(format!("Login works, but quest access returned HTTP {status}; check Discord and your network or proxy")),
+            Outcome::Rejected(rejection) => Err(format!("Login works, but quest access returned HTTP {}; check Discord and your network or proxy", rejection.status)),
             Outcome::Deferred(delay) => Err(format!("Login works; quest cooldown, retry in {:.0} seconds", delay.as_secs_f64().ceil())),
         }
     }.await;
@@ -145,8 +199,34 @@ async fn check_account(api: &Api, label: &str) -> ConnectionCheck {
     }
 }
 
+fn write_log(account: &str, message: &str, quest_id: Option<&str>) {
+    let timestamp = Utc::now().format("%H:%M:%S").to_string();
+    println!("{timestamp} [{account}] {message}");
+    let account = crate::api::safe_diagnostic(account, 96);
+    let message = quest_id.map_or_else(
+        || message.to_owned(),
+        |quest_id| message.replace(quest_id, "[redacted quest id]"),
+    );
+    let message = crate::api::safe_diagnostic(&message, 1024);
+    let mut logs = logs()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if logs.len() == MAX_LOG_ENTRIES {
+        logs.pop_front();
+    }
+    logs.push_back(LogEntry {
+        timestamp,
+        account,
+        message,
+    });
+}
+
 pub fn log(account: &str, message: &str) {
-    println!("{} [{account}] {message}", Utc::now().format("%H:%M:%S"));
+    write_log(account, message, None);
+}
+
+fn log_quest(account: &str, quest_id: &str, message: &str) {
+    write_log(account, message, Some(quest_id));
 }
 
 pub async fn run(config: Config, once: bool) -> Result<(), String> {
@@ -168,7 +248,15 @@ pub async fn run(config: Config, once: bool) -> Result<(), String> {
     let mut display = tokio::time::interval(Duration::from_secs(5));
     display.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let (errors, _errors) = watch::channel(None);
-    let run = run_controlled(config, once, views.clone(), input_rx, open_target, errors);
+    let run = run_controlled(
+        config,
+        once,
+        views.clone(),
+        input_rx,
+        open_target,
+        errors,
+        None,
+    );
     tokio::pin!(run);
     loop {
         tokio::select! {
@@ -187,17 +275,19 @@ pub async fn run_controlled(
     input_rx: mpsc::Receiver<String>,
     open: impl Fn(&Url) -> Result<(), String> + Clone + Send + Sync + 'static,
     errors: watch::Sender<Option<String>>,
+    scans: Option<Scans>,
 ) -> Result<(), String> {
     let build = crate::api::build_number().await;
     let config = Arc::new(config);
     let mut accounts = JoinSet::new();
     for index in 0..config.accounts.len() {
         let (config, views, open) = (config.clone(), views.clone(), open.clone());
+        let scans = scans.clone();
         accounts.spawn(async move {
             let api = Api::with_identity(&config.accounts[index], build)
                 .await
                 .map_err(|error| format!("Account {}: {error}", index + 1))?;
-            run_account(api, config, views, index, once, open).await
+            run_account(api, config, views, index, once, scans, open).await
         });
     }
     monitor_accounts(accounts, once, views, input_rx, open, errors).await
@@ -245,6 +335,7 @@ async fn run_account(
     views: Views,
     index: usize,
     once: bool,
+    scans: Option<Scans>,
     open: impl Fn(&Url) -> Result<(), String> + Send + Sync,
 ) -> Result<(), String> {
     let label = format!("Account {}", index + 1);
@@ -267,6 +358,7 @@ async fn run_account(
     let result = async { loop {
         tokio::select! {
             _ = scan.tick() => {
+                let mut problem = None;
                 if !logged_in {
                     match api.request(Method::GET, "/users/@me", None).await {
                         Ok(Outcome::Data(user)) => {
@@ -274,16 +366,25 @@ async fn run_account(
                             logged_in = true;
                             log(&account_name, "Connected");
                         }
-                        Ok(Outcome::Deferred(delay)) => log(&label, &format!("Login deferred for {:.1}s", delay.as_secs_f64())),
-                        Ok(Outcome::Rejected(status @ (401 | 403))) => return Err(login_error(&label, status)),
-                        Ok(Outcome::Rejected(status)) => log(&label, &format!("Login HTTP {status}; retry next scan")),
-                        Err(error) => log(&label, &error),
+                        Ok(Outcome::Deferred(delay)) => problem = Some(format!("Login deferred for {:.0}s", delay.as_secs_f64().ceil())),
+                        Ok(Outcome::Rejected(rejection)) if matches!(rejection.status, 401 | 403) => return Err(login_error(&label, rejection.status)),
+                        Ok(Outcome::Rejected(rejection)) => problem = Some(format!("Login HTTP {}", rejection.status)),
+                        Err(error) => problem = Some(error),
                     }
                 }
-                let scanned = if logged_in {
-                    scan_quests(&api, &config, &views, &label, &account_name, &mut workers).await?
-                } else { false };
-                if once { return if scanned { Ok(()) } else { Err(format!("{label}: one-time scan did not succeed")) }; }
+                if logged_in {
+                    problem = scan_quests(&api, &config, &views, &label, &account_name, &mut workers).await?;
+                }
+                if let Some(reason) = &problem { log(&account_name, reason); }
+                if let Some(scans) = &scans {
+                    scans.send_modify(|states| {
+                        if let Some(state) = states.get_mut(index) {
+                            if problem.is_none() { state.last_success = Some(Utc::now().timestamp()); }
+                            state.problem = problem.clone();
+                        }
+                    });
+                }
+                if once { return if problem.is_none() { Ok(()) } else { Err(format!("{label}: one-time scan did not succeed")) }; }
             }
             result = jobs.join_next(), if !jobs.is_empty() => {
                 let (qid, quest, updated, result) = result.ok_or("Quest job disappeared")?.map_err(|_| "Quest worker stopped unexpectedly")?;
@@ -329,7 +430,14 @@ async fn run_account(
             }
         }
     } }.await;
-    if result.is_err() {
+    if let Err(error) = &result {
+        if let Some(scans) = &scans {
+            scans.send_modify(|states| {
+                if let Some(state) = states.get_mut(index) {
+                    state.problem = Some(error.clone());
+                }
+            });
+        }
         let mut rows = views.lock().await;
         for worker in workers.values() {
             let row = &mut rows[worker.row];
@@ -348,39 +456,34 @@ async fn scan_quests(
     label: &str,
     name: &str,
     workers: &mut HashMap<String, Worker>,
-) -> Result<bool, String> {
+) -> Result<Option<String>, String> {
     let body = match api.request(Method::GET, "/quests/@me", None).await {
         Ok(Outcome::Data(body)) => body,
         Ok(Outcome::Deferred(delay)) => {
-            log(
-                name,
-                &format!("Scan deferred for {:.1}s", delay.as_secs_f64()),
-            );
-            return Ok(false);
+            return Ok(Some(format!(
+                "Scan deferred for {:.0}s",
+                delay.as_secs_f64().ceil()
+            )));
         }
-        Ok(Outcome::Rejected(401 | 403)) => {
+        Ok(Outcome::Rejected(rejection)) if matches!(rejection.status, 401 | 403) => {
             verify_login(api, label).await?;
-            log(
-                name,
-                "Quest scan rejected; login remains valid, retry next scan",
-            );
-            return Ok(false);
+            return Ok(Some(
+                "Quest scan rejected; login remains valid, retry next scan".into(),
+            ));
         }
-        Ok(Outcome::Rejected(status)) => {
-            log(name, &format!("Quest scan HTTP {status}"));
-            return Ok(false);
+        Ok(Outcome::Rejected(rejection)) => {
+            return Ok(Some(format!(
+                "Quest list unavailable ({})",
+                rejection.diagnostic()
+            )));
         }
-        Err(error) => {
-            log(name, &error);
-            return Ok(false);
-        }
+        Err(error) => return Ok(Some(error)),
     };
     let Some(raw_quests) = body
         .as_array()
         .or_else(|| body.get("quests").and_then(Value::as_array))
     else {
-        log(name, "Quest response has no quest list");
-        return Ok(false);
+        return Ok(Some("Quest response has no quest list".into()));
     };
     let blocked = body
         .get("quest_enrollment_blocked_until")
@@ -464,7 +567,7 @@ async fn scan_quests(
         }
     }
     log(name, &format!("Found {} quests", raw_quests.len()));
-    Ok(true)
+    Ok(None)
 }
 
 async fn progress(
@@ -503,7 +606,7 @@ async fn progress(
                 worker.enrolled = true;
                 quest.enrolled_at = Some(Utc::now());
                 quest.refresh_progress(&status);
-                log(account, &format!("Enrolled: {}", quest.name));
+                log_quest(account, &quest.id, &format!("Enrolled: {}", quest.name));
                 return Ok((
                     if quest.completed { "done" } else { "enrolled" }.into(),
                     Duration::ZERO,
@@ -528,10 +631,12 @@ async fn progress(
                 json!({"timestamp":quest.target.min(quest.progress + 7.0)}),
             )
         }
-        TaskKind::Heartbeat => (
-            format!("/quests/{}/heartbeat", quest.id),
-            json!({"stream_key":worker.stream_key,"terminal":false}),
-        ),
+        TaskKind::Heartbeat => {
+            let Some(body) = heartbeat_payload(quest, worker, false) else {
+                return Ok(("missing application id".into(), config.poll_interval));
+            };
+            (format!("/quests/{}/heartbeat", quest.id), body)
+        }
         TaskKind::Launch => (
             format!("/quests/{}/in-platform/check", quest.id),
             Value::Null,
@@ -554,8 +659,9 @@ async fn progress(
         Ok(Outcome::Data(body)) => {
             quest.refresh_progress(&body);
             if config.log_progress {
-                log(
+                log_quest(
                     account,
+                    &quest.id,
                     &format!(
                         "{}: {:.0}/{:.0} [{}]",
                         quest.name, quest.progress, quest.target, quest.task
@@ -564,15 +670,11 @@ async fn progress(
             }
             if quest.completed {
                 if quest.kind() == TaskKind::Heartbeat {
-                    let _ = api
-                        .request(
-                            Method::POST,
-                            &path,
-                            Some(&json!({"stream_key":worker.stream_key,"terminal":true})),
-                        )
-                        .await;
+                    if let Some(body) = heartbeat_payload(quest, worker, true) {
+                        let _ = api.request(Method::POST, &path, Some(&body)).await;
+                    }
                 }
-                log(account, &format!("Done: {}", quest.name));
+                log_quest(account, &quest.id, &format!("Done: {}", quest.name));
                 Ok(("done".into(), cadence))
             } else {
                 Ok((
@@ -590,10 +692,10 @@ async fn progress(
 }
 
 async fn verify_login(api: &Api, account: &str) -> Result<(), String> {
-    if let Ok(Outcome::Rejected(status @ (401 | 403))) =
-        api.request(Method::GET, "/users/@me", None).await
-    {
-        return Err(login_error(account, status));
+    if let Ok(Outcome::Rejected(rejection)) = api.request(Method::GET, "/users/@me", None).await {
+        if matches!(rejection.status, 401 | 403) {
+            return Err(login_error(account, rejection.status));
+        }
     }
     Ok(())
 }
@@ -607,8 +709,9 @@ async fn request_result(
 ) -> Result<(String, Duration), String> {
     match result {
         Ok(Outcome::Deferred(delay)) => {
-            log(
+            log_quest(
                 account,
+                &quest.id,
                 &format!(
                     "{}: API cooldown {:.1}s ({:.1}m); deferred",
                     quest.name,
@@ -621,30 +724,44 @@ async fn request_result(
                 delay.max(Duration::from_millis(500)),
             ))
         }
-        Ok(Outcome::Rejected(status @ (401 | 403))) => {
+        Ok(Outcome::Rejected(rejection)) if rejection.status == 401 => {
+            #[cfg(feature = "mobile")]
+            let diagnostic = rejection.diagnostic_for_quest(&quest.id);
+            #[cfg(not(feature = "mobile"))]
+            let diagnostic = rejection.diagnostic();
+            Err(format!(
+                "{account}: Discord rejected a quest action ({diagnostic}). This account stopped. Check the quest in Discord."
+            ))
+        }
+        Ok(Outcome::Rejected(rejection)) if rejection.status == 403 => {
             verify_login(api, account).await?;
-            log(
+            log_quest(
                 account,
-                &format!("{}: HTTP {status}; check this quest in Discord", quest.name),
+                &quest.id,
+                &format!(
+                    "{}: {}; check this quest in Discord",
+                    quest.name,
+                    rejection.diagnostic()
+                ),
             );
             Ok((
-                if status == 403 {
-                    "restricted HTTP 403".into()
-                } else {
-                    "HTTP 401".into()
-                },
+                "restricted HTTP 403".into(),
                 cadence.max(Duration::from_secs(60)),
             ))
         }
-        Ok(Outcome::Rejected(status)) => {
-            log(account, &format!("{}: HTTP {status}", quest.name));
+        Ok(Outcome::Rejected(rejection)) => {
+            log_quest(
+                account,
+                &quest.id,
+                &format!("{}: {}", quest.name, rejection.diagnostic()),
+            );
             Ok((
-                format!("HTTP {status}"),
+                format!("HTTP {}", rejection.status),
                 cadence.max(Duration::from_secs(60)),
             ))
         }
         Err(error) => {
-            log(account, &format!("{}: {error}", quest.name));
+            log_quest(account, &quest.id, &format!("{}: {error}", quest.name));
             Ok((
                 "connection error".into(),
                 cadence.max(Duration::from_secs(5)),
@@ -734,15 +851,17 @@ fn launch_quest(row: &mut View, open: &impl Fn(&Url) -> Result<(), String>) {
     };
     row.launch_attempted = true;
     match open(&target) {
-        Ok(()) => log(
+        Ok(()) => log_quest(
             &row.account,
+            &row.quest.id,
             &format!(
                 "Opened {} in the system browser/client; check its Discord account, complete in-app steps; monitoring Discord",
                 row.quest.name
             ),
         ),
-        Err(error) => log(
+        Err(error) => log_quest(
             &row.account,
+            &row.quest.id,
             &format!("{}: {error}; use launch <number> to retry", row.quest.name),
         ),
     }
@@ -928,12 +1047,61 @@ mod tests {
         });
         let result = check_account(&api, "Account 1").await;
         assert!(result.ok);
-        assert!(result.message.contains("1 quests"));
+        assert!(result.message.contains("1 quest (read-only)"));
         assert!(!serde_json::to_string(&result).unwrap().contains("private"));
         server.await.unwrap();
         let offline = check_account(&api, "Account 1").await;
         assert!(!offline.ok);
         assert!(offline.message.contains("connection"));
+    }
+
+    #[tokio::test]
+    async fn readable_login_after_quest_list_401_retries_instead_of_stopping() {
+        for status in [401, 403] {
+            let (api, server) = serve(vec![
+                (
+                    status,
+                    json!({"code": 40001, "message": "Quest abc123 unavailable"}),
+                ),
+                (200, json!({"username":"offline"})),
+            ])
+            .await;
+            let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+            let result = scan_quests(
+                &api,
+                &config,
+                &Views::default(),
+                "Account 1",
+                "offline",
+                &mut HashMap::new(),
+            )
+            .await;
+            assert_eq!(
+                result.unwrap(),
+                Some("Quest scan rejected; login remains valid, retry next scan".into())
+            );
+            server.await.unwrap();
+        }
+    }
+
+    #[test]
+    fn retained_quest_diagnostics_hide_short_numeric_and_alphanumeric_ids() {
+        clear_logs();
+        log_quest("QuestPrivacyTest", "123", "numeric fallback Quest#123");
+        log_quest(
+            "QuestPrivacyTest",
+            "abc123",
+            "response message: Quest abc123 unavailable",
+        );
+        let messages: Vec<_> = recent_logs()
+            .into_iter()
+            .filter(|entry| entry.account == "QuestPrivacyTest")
+            .map(|entry| entry.message)
+            .collect();
+        assert_eq!(messages.len(), 2);
+        assert!(!messages[0].contains("123"));
+        assert!(!messages[1].contains("abc123"));
+        clear_logs();
     }
 
     #[tokio::test]
@@ -947,6 +1115,7 @@ mod tests {
                     Arc::new(Mutex::new(Vec::new())),
                     0,
                     true,
+                    None,
                     open_target,
                 )
                 .await
@@ -984,7 +1153,7 @@ mod tests {
         );
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            run_account(api, config, views.clone(), 0, false, open_target),
+            run_account(api, config, views.clone(), 0, false, None, open_target),
         )
         .await
         .unwrap();
@@ -1017,6 +1186,7 @@ mod tests {
                     Arc::new(Mutex::new(Vec::new())),
                     0,
                     true,
+                    None,
                     open_target
                 )
                 .await
@@ -1038,6 +1208,7 @@ mod tests {
             views.clone(),
             0,
             false,
+            None,
             open_target,
         ));
         let (release, keep_running) = tokio::sync::oneshot::channel();
@@ -1116,6 +1287,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn empty_scan_records_success_and_later_failure_keeps_the_timestamp() {
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[]})),
+            (503, json!({"detail":"private fixture"})),
+            (200, json!({"quests":[]})),
+        ])
+        .await;
+        let (tx, mut rx) = watch::channel(vec![ScanStatus::default()]);
+        let config =
+            Config::from_value(&json!({"TOKENS":["offline-test"],"POLL_INTERVAL":0.2})).unwrap();
+        let task = tokio::spawn(run_account(
+            api,
+            Arc::new(config),
+            Views::default(),
+            0,
+            false,
+            Some(tx),
+            open_target,
+        ));
+        let next = |mut receiver: watch::Receiver<Vec<ScanStatus>>| async move {
+            tokio::time::timeout(Duration::from_secs(3), receiver.changed())
+                .await
+                .unwrap()
+                .unwrap();
+            let row = receiver.borrow_and_update()[0].clone();
+            (receiver, row)
+        };
+        let first;
+        (rx, first) = next(rx).await;
+        assert!(first.last_success.is_some() && first.problem.is_none());
+        let failed;
+        (rx, failed) = next(rx).await;
+        assert_eq!(failed.last_success, first.last_success);
+        let problem = failed.problem.unwrap();
+        assert!(problem.contains("503") && !problem.contains("private fixture"));
+        let (_, recovered) = next(rx).await;
+        assert!(recovered.last_success.is_some() && recovered.problem.is_none());
+        task.abort();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refused_action_stops_even_when_the_list_was_readable() {
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[]})),
+        ])
+        .await;
+        let check = check_account(&api, "Account 1").await;
+        server.await.unwrap();
+        assert!(check.ok);
+        let quest = activity_view("ACHIEVEMENT_IN_ACTIVITY").quest;
+        let error = request_result(
+            &api,
+            Ok(Outcome::Rejected(crate::api::ApiRejection {
+                status: 401,
+                code: Some(401),
+                message: Some("Unauthorized".into()),
+                method: "POST".into(),
+                route: "/quests/:id/heartbeat".into(),
+            })),
+            "Account 1",
+            &quest,
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("HTTP 401") && error.contains("quest action"));
+        assert!(!error.contains("update the token"));
+    }
+
+    #[tokio::test]
+    async fn successful_list_read_does_not_claim_action_access() {
+        let (api, server) = serve(vec![
+            (200, json!({"username":"offline"})),
+            (200, json!({"quests":[]})),
+        ])
+        .await;
+        let check = check_account(&api, "Account 1").await;
+        server.await.unwrap();
+        assert!(
+            check.ok && check.message.contains("read-only"),
+            "{}",
+            check.message
+        );
+        assert!(!check.message.contains("quest access works"));
+    }
+
+    #[tokio::test]
     async fn one_rejected_quest_does_not_stop_a_valid_account() {
         let (api, server) =
             serve(vec![(403, json!({})), (200, json!({"username":"offline"}))]).await;
@@ -1174,7 +1435,7 @@ mod tests {
                             let _ = tx.send(());
                         }
                     }
-                    json!({"quests":[{"id":"one","config":{"task_config":{"tasks":{"PLAY_ON_DESKTOP":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}}]})
+                    json!({"quests":[{"id":"one","config":{"application":{"id":"456"},"task_config":{"tasks":{"PLAY_ON_DESKTOP":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}}]})
                 };
                 let body = body.to_string();
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
@@ -1189,6 +1450,7 @@ mod tests {
             Arc::new(Mutex::new(Vec::new())),
             0,
             false,
+            None,
             open_target,
         ));
         tokio::time::timeout(Duration::from_secs(3), started_rx)
@@ -1373,6 +1635,7 @@ mod tests {
             views.clone(),
             0,
             false,
+            None,
             move |target| {
                 opened.send(target.to_string()).unwrap();
                 Ok(())
@@ -1465,6 +1728,7 @@ mod tests {
                 views.clone(),
                 0,
                 false,
+                None,
                 move |target| {
                     opened.send(target.to_string()).unwrap();
                     Ok(())
@@ -1505,7 +1769,7 @@ mod tests {
         .await;
         let config = Arc::new(Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap());
         let views = Arc::new(Mutex::new(Vec::new()));
-        run_account(api, config, views, 0, true, |_| {
+        run_account(api, config, views, 0, true, None, |_| {
             panic!("--once launched an Activity")
         })
         .await
@@ -1699,7 +1963,7 @@ mod tests {
         assert!(status.0.starts_with("cooldown"));
         assert!(status.1 > Duration::from_secs(2999));
         assert!(!blocked.enrolled);
-        let mut second = parse_quest(json!({"id":"two","config":{"task_config":{"tasks":{"PLAY_ON_DESKTOP":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}})).unwrap();
+        let mut second = parse_quest(json!({"id":"two","config":{"application":{"id":"456"},"task_config":{"tasks":{"PLAY_ON_DESKTOP":{"target":60}}}},"user_status":{"enrolled_at":"2026-12-16T00:00:00Z"}})).unwrap();
         let mut enrolled = Worker {
             row: 1,
             next: Instant::now(),
@@ -1712,6 +1976,50 @@ mod tests {
         assert_eq!(status.0, "awaiting confirmation");
         assert_eq!(second.progress, 60.0);
         assert!(!second.completed);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn play_heartbeat_sends_application_id_instead_of_stream_key() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::for_test(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0; 8192];
+            let n = socket.read(&mut bytes).await.unwrap();
+            let request = String::from_utf8_lossy(&bytes[..n]);
+            assert!(request.starts_with("POST /quests/123/heartbeat "));
+            assert!(request.contains("\"application_id\":\"456\""));
+            assert!(!request.contains("stream_key"));
+            let body = r#"{"progress":{"PLAY_ACTIVITY":{"value":1}}}"#;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let config = Config::from_value(&json!({"TOKENS":["offline-test"]})).unwrap();
+        let mut quest = activity_view("PLAY_ACTIVITY").quest;
+        let mut worker = Worker {
+            row: 0,
+            next: Instant::now(),
+            enrolled: true,
+            stream_key: "call:wrong:1".into(),
+        };
+        let result = progress(&api, &config, "offline", &mut quest, &mut worker)
+            .await
+            .unwrap();
+        assert_eq!(result.0, "running");
+        assert_eq!(quest.progress, 1.0);
         server.await.unwrap();
     }
 }

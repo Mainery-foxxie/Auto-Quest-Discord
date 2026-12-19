@@ -396,6 +396,14 @@ impl Quest {
         task_kind(&self.task)
     }
 
+    pub(crate) fn application_id(&self) -> Option<String> {
+        let task = &task_config(&self.raw)?["tasks"][&self.task];
+        task["applications"]
+            .as_array()
+            .and_then(|apps| apps.iter().find_map(application_id))
+            .or_else(|| application_id(&self.raw["config"]["application"]))
+    }
+
     /// Return launch data only; the launcher must validate URLs before opening.
     pub fn launch_target(&self) -> Option<String> {
         let task = &task_config(&self.raw)?["tasks"][&self.task];

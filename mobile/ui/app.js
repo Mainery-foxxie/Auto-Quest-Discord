@@ -7,10 +7,122 @@ let status = { running: false, quests: [] };
 let showAll = false;
 let polling = false;
 let rendered = "";
+let renderedLogs = "";
 let busy = false;
 let lastError = null;
 let statusGeneration = 0;
 const timings = [["poll-interval", "POLL_INTERVAL", 60], ["heartbeat-interval", "HEARTBEAT_INTERVAL", 20]];
+const booleanSettings = [["auto-accept", "AUTO_ACCEPT", true], ["auto-launch", "AUTO_LAUNCH", true], ["log-progress", "LOG_PROGRESS", true], ["debug-mode", "DEBUG", false]];
+
+function accountCards() {
+  return [...document.querySelectorAll("[data-account-card]")];
+}
+
+function accountValues() {
+  return accountCards().map((card) => {
+    const token = card.querySelector(".account-token").value.trim();
+    const country = card.querySelector(".account-country").value.trim();
+    return country ? {token, country} : {token};
+  });
+}
+
+function updateAccountCount() {
+  const count = accountCards().length;
+  element("account-count").textContent = `${count} ${count === 1 ? "account" : "accounts"}`;
+}
+
+function setTokenVisibility(input, button, show) {
+  input.type = show ? "text" : "password";
+  button.textContent = show ? "Hide token" : "Show token";
+  button.setAttribute("aria-pressed", String(show));
+}
+
+function createAccountCard(index, account = {}) {
+  const card = document.createElement("div");
+  card.className = "account-card";
+  card.dataset.accountCard = String(index);
+
+  const heading = document.createElement("div");
+  heading.className = "account-card-heading";
+  heading.append(textNode("h3", `Account ${index}`), textNode("span", "In memory", "account-note"));
+
+  const tokenId = index === 1 ? "token" : `token-${index}`;
+  const tokenLabel = textNode("label", "Discord session token");
+  tokenLabel.htmlFor = tokenId;
+  const secret = document.createElement("div");
+  secret.className = "secret-field";
+  const token = document.createElement("input");
+  token.id = tokenId;
+  token.className = "account-token";
+  token.name = `account_token_${index}`;
+  token.type = "password";
+  token.autocomplete = "current-password";
+  token.autocorrect = "off";
+  token.autocapitalize = "none";
+  token.spellcheck = false;
+  token.enterKeyHint = "next";
+  token.required = true;
+  token.value = account.token ?? "";
+  token.setAttribute("aria-invalid", "false");
+  const show = textNode("button", "Show", "secondary compact-button account-show");
+  show.type = "button";
+  show.setAttribute("aria-pressed", "false");
+  show.setAttribute("aria-controls", tokenId);
+  secret.append(token, show);
+
+  const tokenHelp = textNode("p", index === 1 ? "Paste the current token from your own account. It is never saved in the app package." : "Paste the current token for this account.", "hint");
+  tokenHelp.id = `token-help-${index}`;
+  token.setAttribute("aria-describedby", tokenHelp.id);
+
+  const countryId = `country-${index}`;
+  const countryLabel = textNode("label", "Country code ");
+  countryLabel.htmlFor = countryId;
+  countryLabel.append(textNode("span", "optional", "optional"));
+  const country = document.createElement("input");
+  country.id = countryId;
+  country.className = "account-country";
+  country.name = `account_country_${index}`;
+  country.type = "text";
+  country.maxLength = 8;
+  country.autocomplete = "country";
+  country.autocorrect = "off";
+  country.autocapitalize = "characters";
+  country.spellcheck = false;
+  country.placeholder = "e.g. US";
+  country.value = account.country ?? "";
+  const countryHelp = textNode("p", "Used for config compatibility. Mobile connections stay direct.", "hint");
+  countryHelp.id = `country-help-${index}`;
+  country.setAttribute("aria-describedby", countryHelp.id);
+
+  const remove = textNode("button", `Remove account ${index}`, "secondary account-remove");
+  remove.type = "button";
+  remove.hidden = index === 1;
+
+  card.append(heading, tokenLabel, secret, tokenHelp, countryLabel, country, countryHelp, remove);
+  return card;
+}
+
+function renderAccounts(accounts) {
+  const list = element("accounts-list");
+  list.replaceChildren(...accounts.map((account, index) => createAccountCard(index + 1, account)));
+  updateAccountCount();
+}
+
+function importedAccounts(config) {
+  if (Array.isArray(config.ACCOUNTS)) {
+    return config.ACCOUNTS.map((account) => {
+      if (typeof account === "string") return {token: account};
+      if (!account || typeof account !== "object" || typeof account.token !== "string") throw new Error("Invalid account entry.");
+      return {token: account.token, ...(typeof account.country === "string" && account.country ? {country: account.country} : {})};
+    });
+  }
+  if (Array.isArray(config.TOKENS)) return config.TOKENS.map((token) => {
+    if (typeof token !== "string") throw new Error("Invalid token entry.");
+    return {token};
+  });
+  if (typeof config.TOKEN_DISCORD === "string") return [{token: config.TOKEN_DISCORD}];
+  throw new Error("No accounts found in configuration.");
+}
 
 function notify(text, error = false) {
   message.textContent = text;
@@ -18,9 +130,7 @@ function notify(text, error = false) {
 }
 
 function maskToken(show = false) {
-  element("token").type = show ? "text" : "password";
-  element("show-token").textContent = show ? "Hide token" : "Show token";
-  element("show-token").setAttribute("aria-pressed", String(show));
+  setTokenVisibility(element("token"), element("show-token"), show);
 }
 
 function setBusy(value) {
@@ -30,18 +140,28 @@ function setBusy(value) {
 }
 
 function configuration() {
-  const token = element("token");
-  if (!importedConfig && !token.value.trim()) {
-    token.setCustomValidity("Enter your session token or import a configuration.");
+  const config = {...(importedConfig ?? {})};
+  const accounts = accountCards();
+  let firstInvalid = null;
+  for (const card of accounts) {
+    const token = card.querySelector(".account-token");
+    token.setCustomValidity(token.value.trim() ? "" : "Enter a token for this account.");
+    token.setAttribute("aria-invalid", token.validity.customError ? "true" : "false");
+    if (token.validity.customError && !firstInvalid) firstInvalid = token;
   }
-  const config = { ...(importedConfig ?? { TOKENS: [token.value.trim()] }), AUTO_ACCEPT: element("auto-accept").checked, AUTO_LAUNCH: element("auto-launch").checked };
+  config.ACCOUNTS = accountValues();
+  delete config.TOKENS;
+  delete config.TOKEN_DISCORD;
   for (const [id, key] of timings) {
     const input = element(id);
     const seconds = input.valueAsNumber;
     input.setCustomValidity(Number.isFinite(seconds) && seconds > 0 ? "" : "Enter a number of seconds greater than zero.");
     config[key] = seconds;
   }
-  return element("start-form").reportValidity() ? config : null;
+  for (const [id, key] of booleanSettings) config[key] = element(id).checked;
+  const valid = element("start-form").reportValidity();
+  if (!valid) firstInvalid?.focus();
+  return valid ? config : null;
 }
 
 async function invoke(command, args = {}) {
@@ -58,15 +178,66 @@ function textNode(tag, text, className) {
   return node;
 }
 
+function renderDebugLogs() {
+  const logs = (status.logs ?? []).slice(-200);
+  const key = JSON.stringify(logs);
+  const count = element("debug-count");
+  count.textContent = `${logs.length} ${logs.length === 1 ? "entry" : "entries"}`;
+  if (key === renderedLogs) return;
+  renderedLogs = key;
+
+  const viewport = element("debug-log");
+  const atBottom = viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 8;
+  const previousScrollTop = viewport.scrollTop;
+  const entries = element("debug-entries");
+  const fragment = document.createDocumentFragment();
+  for (const entry of logs) {
+    const row = document.createElement("li");
+    const line = document.createElement("p");
+    line.className = "debug-entry";
+    line.append(
+      textNode("time", String(entry.timestamp ?? "")),
+      textNode("strong", String(entry.account ?? "")),
+      textNode("span", String(entry.message ?? "")),
+    );
+    row.append(line);
+    fragment.append(row);
+  }
+  entries.replaceChildren(fragment);
+  element("debug-empty").hidden = logs.length > 0;
+  viewport.scrollTop = atBottom ? viewport.scrollHeight : previousScrollTop;
+}
+
 function render() {
-  element("run-state").textContent = status.running ? "Running" : "Stopped";
-  element("run-state").classList.toggle("running", status.running);
+  renderDebugLogs();
+  const scans = status.scans ?? [];
+  const failed = scans.some(scan => scan.problem);
+  const connected = scans.some(scan => scan.last_success != null && !scan.problem);
+  let state = "Stopped";
+  if (status.running) {
+    state = connected ? "Connected" : "Connecting";
+    if (failed || status.error) state = connected ? "Partial access" : "Scan failed";
+  }
+  element("run-state").textContent = state;
+  element("run-state").classList.toggle("running", state === "Connected");
+  const summary = scans.map((scan, index) => {
+    const account = scans.length > 1 ? `Account ${index + 1}: ` : "";
+    const last = scan.last_success == null ? "" : `Last successful scan: ${new Date(scan.last_success * 1000).toLocaleTimeString()}`;
+    if (!status.running) return last ? account + last : "";
+    const problem = scan.problem && !status.error?.includes(scan.problem) ? scan.problem : "";
+    const detail = [problem, last].filter(Boolean).join(" · ");
+    if (!detail && scan.problem) return "";
+    return account + (detail || "Waiting for the first scan…");
+  }).filter(Boolean).join("\n");
+  const scanStatus = element("scan-status");
+  if (scanStatus.textContent !== summary) scanStatus.textContent = summary;
+  scanStatus.classList.toggle("error", status.running && failed);
   element("setup").hidden = status.running;
   element("session-controls").hidden = !status.running;
   const active = status.quests.filter((quest) => quest.active);
-  element("quest-count").textContent = status.running ? `${active.length} active` : status.quests.length ? "Saved results" : "0 active";
+  element("quest-count").textContent = status.running && (!failed || connected) ? `${active.length} active` : status.quests.length ? "Saved results" : "0 active";
   const quests = showAll ? status.quests : active;
-  const key = JSON.stringify([status.running, showAll, quests]);
+  const key = JSON.stringify([state, showAll, quests]);
   if (key === rendered) return;
   rendered = key;
   const list = element("quests");
@@ -117,9 +288,13 @@ function render() {
     [...list.querySelectorAll("button")].find((button) => button.dataset.control === focused)?.focus({ preventScroll: true });
   }
   element("empty").hidden = quests.length > 0;
-  element("empty").textContent = status.running
-    ? status.quests.length ? "No active quests. Choose All quests to see completed and expired quests." : "Connecting and scanning for quests…"
-    : "Start the runner to scan for quests.";
+  let empty = "Start the runner to scan for quests.";
+  if (status.running) {
+    if (failed || status.error) empty = "Some results are unavailable. Check the account status above.";
+    else if (status.quests.length) empty = "No active quests. Choose All quests to see completed and expired quests.";
+    else empty = connected ? "No quests returned by the last scan." : "Connecting and scanning for quests…";
+  }
+  element("empty").textContent = empty;
 }
 
 async function refresh() {
@@ -141,6 +316,14 @@ async function refresh() {
   }
 }
 
+element("add-account").addEventListener("click", () => {
+  if (busy) return;
+  const accounts = [...accountValues(), {token: ""}];
+  renderAccounts(accounts);
+  const input = accountCards().at(-1)?.querySelector(".account-token");
+  input?.focus();
+});
+
 element("config-file").addEventListener("change", async (event) => {
   importedConfig = null;
   const file = event.target.files?.[0];
@@ -152,21 +335,19 @@ element("config-file").addEventListener("change", async (event) => {
     for (const [, key] of timings) {
       if (key in config && (typeof config[key] !== "number" || !Number.isFinite(config[key]) || config[key] <= 0)) throw new Error("Invalid timing setting.");
     }
-    for (const key of ["AUTO_ACCEPT", "AUTO_LAUNCH"]) {
+    for (const [, key] of booleanSettings) {
       if (key in config && typeof config[key] !== "boolean") throw new Error("Invalid checkbox setting.");
     }
+    const accounts = importedAccounts(config);
+    if (!accounts.length) throw new Error("No accounts found in configuration.");
     importedConfig = config;
-    element("token").value = "";
-    element("token").setCustomValidity("");
-    element("token").setAttribute("aria-invalid", "false");
-    maskToken();
+    renderAccounts(accounts);
     for (const [id, key, fallback] of timings) {
       element(id).value = config[key] ?? fallback;
       element(id).setCustomValidity("");
       element(id).setAttribute("aria-invalid", "false");
     }
-    element("auto-accept").checked = config.AUTO_ACCEPT ?? true;
-    element("auto-launch").checked = config.AUTO_LAUNCH ?? true;
+    for (const [id, key, fallback] of booleanSettings) element(id).checked = config[key] ?? fallback;
     element("import-state").textContent = "Configuration imported for this run. Nothing is saved to the app.";
     notify("");
   } catch {
@@ -176,16 +357,33 @@ element("config-file").addEventListener("change", async (event) => {
   }
 });
 
-element("token").addEventListener("input", () => {
-  if (element("token").value) {
-    importedConfig = null;
-    element("import-state").textContent = "Using the session token entered above.";
+document.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!input.matches?.(".account-token, .account-country")) return;
+  if (input.classList.contains("account-token")) {
+    input.setCustomValidity("");
+    input.setAttribute("aria-invalid", "false");
+    if (!importedConfig && input.value) element("import-state").textContent = "Using session tokens entered above.";
   }
-  element("token").setCustomValidity("");
-  element("token").setAttribute("aria-invalid", "false");
 });
 
-element("show-token").addEventListener("click", () => maskToken(element("token").type === "password"));
+document.addEventListener("click", (event) => {
+  const show = event.target.closest?.(".account-show");
+  if (show) {
+    const input = element(show.getAttribute("aria-controls"));
+    setTokenVisibility(input, show, input.type === "password");
+    return;
+  }
+  const remove = event.target.closest?.(".account-remove");
+  if (remove) {
+    const card = remove.closest("[data-account-card]");
+    if (accountCards().length > 1) {
+      const remaining = accountValues().filter((_, index) => String(index + 1) !== card.dataset.accountCard);
+      renderAccounts(remaining);
+    }
+  }
+});
+
 for (const [id] of timings) {
   element(id).addEventListener("input", () => {
     element(id).setCustomValidity("");
@@ -202,7 +400,7 @@ element("check-connection").addEventListener("click", async () => {
   const config = configuration();
   if (!config) return;
   setBusy(true);
-  notify("Checking login and quest access…");
+  notify("Checking read-only access to the quest list…");
   try {
     const checks = await invoke("check_connection", { config });
     notify(checks.map((check) => check.message.startsWith(`${check.account}: `)
@@ -218,19 +416,17 @@ element("check-connection").addEventListener("click", async () => {
 element("start-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy) return;
-  const token = element("token");
   const config = configuration();
   if (!config) return;
   setBusy(true);
   try {
     await invoke("start_runner", { config });
-    token.value = "";
-    maskToken();
+    renderAccounts(config.ACCOUNTS.map((account) => ({country: account.country ?? ""})));
     importedConfig = null;
     lastError = null;
     element("session-timing").textContent = `Scans every ${config.POLL_INTERVAL}s; heartbeats every ${config.HEARTBEAT_INTERVAL}s. Discord's cooldowns take priority.`;
     element("import-state").textContent = "No configuration imported.";
-    notify("Runner started. Connecting to Discord…");
+    notify("");
   } catch (error) {
     notify(String(error.message ?? error), true);
   } finally {
@@ -253,6 +449,23 @@ element("stop").addEventListener("click", async () => {
   }
 });
 
+element("debug-clear").addEventListener("click", async () => {
+  const button = element("debug-clear");
+  if (button.disabled) return;
+  button.disabled = true;
+  statusGeneration++;
+  try {
+    await invoke("clear_debug_logs");
+    status.logs = [];
+    renderDebugLogs();
+    notify("Debug console cleared.");
+  } catch (error) {
+    notify(String(error.message ?? error), true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 for (const [id, all] of [["filter-active", false], ["filter-all", true]]) {
   element(id).addEventListener("click", () => {
     showAll = all;
@@ -261,6 +474,7 @@ for (const [id, all] of [["filter-active", false], ["filter-all", true]]) {
     render();
   });
 }
+updateAccountCount();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 render();
 refresh();

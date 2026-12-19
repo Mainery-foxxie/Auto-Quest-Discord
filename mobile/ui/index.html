@@ -11,41 +11,76 @@
 <body>
   <main>
     <header class="app-header">
-      <div class="title-row">
-        <h1>Auto Quest</h1>
+      <div class="brand-row">
+        <div class="brand-mark" aria-hidden="true">AQ</div>
+        <div>
+          <h1>Auto Quest</h1>
+        </div>
         <span id="run-state" class="state">Stopped</span>
       </div>
-      <p>Start your runner. Follow each quest.</p>
+      <p>Keep your quests moving from one focused control room.</p>
     </header>
 
-    <section id="setup" aria-labelledby="account-title">
-      <h2 id="account-title">Connect your account</h2>
-      <p class="muted">Enter your current Discord session token, or import your configuration. Connections are direct; imported proxy settings are ignored. Credentials stay in memory for this run.</p>
-      <form id="start-form" method="post">
-        <label for="token">Discord session token</label>
-        <input id="token" name="token" type="password" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-invalid="false" aria-describedby="token-help">
-        <button id="show-token" type="button" class="secondary" aria-pressed="false" aria-controls="token">Show token</button>
-        <p id="token-help" class="hint">Use the token from your own account. It is never included in the app package.</p>
-        <div class="import-row">
-          <label class="import-button" for="config-file">Import config.json</label>
-          <input id="config-file" type="file" accept=".json,application/json" aria-describedby="import-state">
+    <section id="setup" class="surface" aria-labelledby="account-title">
+      <div class="section-heading setup-heading">
+        <div>
+          <h2 id="account-title">Accounts</h2>
+        </div>
+        <span id="account-count" class="count-badge">1 account</span>
+      </div>
+      <p class="muted">Add the Discord accounts you want to run together. Tokens stay in memory and are cleared from the form after the runner starts.</p>
+      <form id="start-form" method="post" novalidate>
+        <div id="accounts-list" class="account-list">
+          <div class="account-card" data-account-card="1">
+            <div class="account-card-heading">
+              <h3>Account 1</h3>
+              <span class="account-note">In memory</span>
+            </div>
+            <label for="token">Discord session token</label>
+            <div class="secret-field">
+              <input id="token" class="account-token" name="account_token_1" type="password" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required aria-invalid="false" aria-describedby="token-help">
+              <button id="show-token" type="button" class="secondary compact-button account-show" aria-pressed="false" aria-controls="token">Show token</button>
+            </div>
+            <p id="token-help" class="hint">Paste the current token from your own account. It is never saved in the app package.</p>
+            <label for="country-1">Country code <span class="optional">optional</span></label>
+            <input id="country-1" class="account-country" name="account_country_1" type="text" maxlength="8" autocomplete="country" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. US" aria-describedby="country-help-1">
+            <p id="country-help-1" class="hint">Used for config compatibility. Mobile connections stay direct.</p>
+            <button type="button" class="secondary account-remove" hidden>Remove account 1</button>
+          </div>
+        </div>
+        <div class="account-actions">
+          <button id="add-account" type="button" class="secondary">Add account</button>
+          <div class="import-row">
+            <label class="secondary import-button" for="config-file">Import config</label>
+            <input id="config-file" type="file" accept=".json,application/json" aria-describedby="import-state">
+          </div>
         </div>
         <p id="import-state" class="hint" role="status">No configuration imported.</p>
         <details id="settings">
-          <summary>Settings</summary>
-          <p id="settings-help" class="hint">Applies when you start the runner. Discord's cooldowns take priority.</p>
-          <label for="poll-interval">Scan interval (seconds)</label>
-          <input id="poll-interval" name="poll_interval" type="number" min="0" step="any" value="60" required aria-invalid="false" aria-describedby="settings-help">
-          <label for="heartbeat-interval">Heartbeat interval (seconds)</label>
-          <input id="heartbeat-interval" name="heartbeat_interval" type="number" min="0" step="any" value="20" required aria-invalid="false" aria-describedby="settings-help">
+          <summary><span>Settings</span><span class="summary-note">Timing and behavior</span></summary>
+          <p id="settings-help" class="hint">These values apply the next time you start. Discord's cooldowns take priority.</p>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label for="poll-interval">Scan interval <span class="optional">seconds</span></label>
+              <input id="poll-interval" name="poll_interval" type="number" min="0" step="any" value="60" required aria-invalid="false" aria-describedby="settings-help">
+            </div>
+            <div class="field-group">
+              <label for="heartbeat-interval">Heartbeat interval <span class="optional">seconds</span></label>
+              <input id="heartbeat-interval" name="heartbeat_interval" type="number" min="0" step="any" value="20" required aria-invalid="false" aria-describedby="settings-help">
+            </div>
+          </div>
           <fieldset>
-            <legend>When the runner starts</legend>
-            <div class="check-row"><input id="auto-accept" name="auto_accept" type="checkbox" checked><label for="auto-accept">Enroll eligible quests</label></div>
-            <div class="check-row"><input id="auto-launch" name="auto_launch" type="checkbox" checked><label for="auto-launch">Open Activity and platform quests</label></div>
+            <legend>Runner behavior</legend>
+            <div class="check-row"><input id="auto-accept" name="auto_accept" type="checkbox" checked><span class="switch" aria-hidden="true"></span><label for="auto-accept"><strong>Enroll eligible quests</strong><span>Accept quests automatically when needed.</span></label></div>
+            <div class="check-row"><input id="auto-launch" name="auto_launch" type="checkbox" checked><span class="switch" aria-hidden="true"></span><label for="auto-launch"><strong>Open supported quests</strong><span>Open Activity and platform links when ready.</span></label></div>
+            <div class="check-row"><input id="log-progress" name="log_progress" type="checkbox" checked><span class="switch" aria-hidden="true"></span><label for="log-progress"><strong>Log progress updates</strong><span>Show progress events in the debug console.</span></label></div>
+            <div class="check-row"><input id="debug-mode" name="debug" type="checkbox"><span class="switch" aria-hidden="true"></span><label for="debug-mode"><strong>Debug mode</strong><span>Pass the debug flag to the runner.</span></label></div>
           </fieldset>
         </details>
-        <button id="check-connection" type="button" class="secondary">Check connection</button>
-        <p class="hint">Checks login and quest access without enrolling or progressing quests.</p>
+        <div class="button-stack">
+          <button id="check-connection" type="button" class="secondary">Check connection</button>
+          <p class="hint">This checks account and quest-list access. It does not test permission to perform quest actions.</p>
+        </div>
         <button id="start" class="primary" type="submit">Start runner</button>
       </form>
     </section>
@@ -55,6 +90,7 @@
       <p id="session-timing" class="muted">Scans run every 60 seconds by default. Discord's cooldowns take priority.</p>
     </section>
 
+    <p id="scan-status" role="status"></p>
     <p id="message" role="status" aria-live="polite"></p>
 
     <section aria-labelledby="quests-title" id="quests-section">
@@ -66,6 +102,16 @@
       <p id="empty" class="empty">Your quests will appear here after the first scan.</p>
       <ul id="quests" aria-label="Quest progress"></ul>
     </section>
+
+    <details id="debug-console">
+      <summary><span>Debug console</span><span id="debug-count" class="muted">0 entries</span></summary>
+      <p id="debug-help" class="hint">Recent runner and Discord errors. The last 200 entries stay in memory on this device; nothing is saved or uploaded.</p>
+      <div id="debug-log" class="debug-log" role="region" aria-label="Recent debug messages" tabindex="0" aria-describedby="debug-help">
+        <p id="debug-empty" class="muted">No diagnostic messages yet.</p>
+        <ol id="debug-entries"></ol>
+      </div>
+      <button id="debug-clear" type="button" class="secondary">Clear</button>
+    </details>
 
     <footer>
       <p><strong>Keep Auto Quest open.</strong> Mobile systems can suspend it in the background. Return here after opening Discord to continue monitoring.</p>

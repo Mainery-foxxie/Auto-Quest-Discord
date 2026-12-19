@@ -16,6 +16,7 @@ struct Session {
     views: Views,
     error: Option<String>,
     account_errors: Option<watch::Receiver<Option<String>>>,
+    scans: Option<watch::Receiver<Vec<runner::ScanStatus>>>,
     checking: bool,
 }
 
@@ -36,12 +37,15 @@ impl Session {
         self.input = None;
         self.error = None;
         self.account_errors = None;
+        self.scans = None;
     }
 }
 
 #[derive(serde::Serialize)]
 struct Status {
     running: bool,
+    scans: Vec<runner::ScanStatus>,
+    logs: Vec<runner::LogEntry>,
     error: Option<String>,
     quests: Vec<QuestView>,
 }
@@ -83,6 +87,9 @@ async fn start_runner(
     }
     let (input, receiver) = mpsc::channel(16);
     let (errors, account_errors) = watch::channel(None);
+    let (scans, scan_status) =
+        watch::channel(vec![runner::ScanStatus::default(); config.accounts.len()]);
+    session.scans = Some(scan_status);
     let views: Views = Arc::new(Mutex::new(Vec::new()));
     session.views = views.clone();
     session.input = Some(input);
@@ -101,6 +108,7 @@ async fn start_runner(
                 })
         },
         errors,
+        Some(scans),
     )));
     Ok(())
 }
@@ -149,6 +157,12 @@ async fn runner_status(session: State<'_, Mutex<Session>>) -> Result<Status, Str
     }
     Ok(Status {
         running: session.task.is_some(),
+        scans: session
+            .scans
+            .as_ref()
+            .map(|rx| rx.borrow().clone())
+            .unwrap_or_default(),
+        logs: runner::recent_logs(),
         error: session.error.clone().or_else(|| {
             session
                 .account_errors
@@ -157,6 +171,11 @@ async fn runner_status(session: State<'_, Mutex<Session>>) -> Result<Status, Str
         }),
         quests: runner::snapshot(&session.views).await,
     })
+}
+
+#[tauri::command]
+fn clear_debug_logs() {
+    runner::clear_logs();
 }
 
 #[tauri::command]
@@ -192,6 +211,7 @@ pub fn run() {
             check_connection,
             stop_runner,
             runner_status,
+            clear_debug_logs,
             control_quest
         ])
         .run(tauri::generate_context!())

@@ -5,33 +5,44 @@ token/config import, Start/Stop, active/all quest views, progress, Pause/Resume 
 Open Quest. No server or desktop installation is needed at runtime.
 
 Credentials are entered on the device and retained in memory for the current
-run. Config imports support the CLI account settings. Mobile connections are direct;
-global and per-account proxy settings in imported files are ignored. The
-app package contains no saved account configuration. Start the app, enter your own
-current Discord session token (or import your config), and tap **Start runner**.
-After stopping, enter/import credentials again to start another run.
+run. The Accounts editor supports multiple account objects, legacy `TOKENS`, and
+single `TOKEN_DISCORD` imports. Each account can have its own optional country
+code. Mobile connections are direct; global and per-account proxy settings in
+imported files are ignored. The app package contains no saved account
+configuration. Start the app, enter your own current Discord session tokens (or
+import your config), and tap **Start runner**. Token fields are cleared after
+starting and after stopping, while account slots remain available for the next
+session.
 
-Version 0.1.1 adds **Show token**, **Check connection**, and **Settings** for scan
-and heartbeat intervals (60 and 20 seconds by default). Imported timing values
-are shown in Settings; edits apply on the next start. Discord's cooldowns still
-take priority. These settings and credentials are not saved after closing the app.
+The setup screen exposes every supported runtime setting: scan interval,
+heartbeat interval, automatic quest enrollment, supported quest opening,
+progress logging, and debug mode. Scan and heartbeat intervals default to 60 and
+20 seconds. Imported values are editable and apply on the next start. Discord's
+cooldowns still take priority. These settings and credentials are not saved
+after closing the app.
 
-Use **Check connection** before starting to test login and quest access without
-enrolling, launching or progressing quests. It uses the same account settings as
-Start and reports a result for each account. HTTP 401 means
-Discord rejected authentication; replace the session token. HTTP 403 means access
-was denied; open Discord to check the account and check your network/proxy. A 403
-alone does not prove that the token is invalid. The app cannot repair a revoked
-token or override Discord access restrictions. After a worker stops, its quest
-rows are saved results and no longer offer controls or count as active.
+**Check connection** only checks whether the account can read the quest list.
+Seeing a quest does not establish permission to perform actions on it. If Discord
+rejects a quest action with HTTP 401, the runner stops that account and keeps
+its last results for reference. Check the quest in the official Discord app.
+Other accounts can continue. HTTP 403 indicates access was denied.
 
-Version 0.1.2 removes Windows desktop-client identity headers from mobile requests.
-In the reproduced failure, a fresh Chrome token passed the old Rust check and
-then became unauthorized. Minimal Rust requests kept the Chrome session valid.
-Mobile now uses that minimal request profile for both checks and running quests,
-without proxy lookup or desktop build-number discovery. It also fixes the repeated
-account label in connection errors. Tokens already revoked by Discord still need
-to be replaced with a current session token; email/password login happens in Discord.
+The status area shows the last successful list scan for each account. An empty
+list after a successful scan means no quests were returned. A failed scan leaves
+the previous timestamp in place, so you can tell how old the results are.
+
+The expandable **Debug console** shows recent runner events and Discord rejection
+details, including the API status and error code when available. It retains at
+most 200 entries in memory on the device; **Clear** removes them. The app does
+not save or upload this log, and it excludes credentials, request headers, bodies,
+and full quest IDs.
+
+Mobile requests use a minimal profile for ordinary reads and do not perform proxy
+lookup or desktop build-number discovery. Heartbeat POSTs add Discord's required
+Electron user agent; ordinary GET requests stay without desktop identity headers.
+The runner also sends `application_id` for `PLAY_*` tasks and `stream_key` only
+for `STREAM_*` tasks. Tokens already revoked by Discord still need to be replaced
+with a current session token; email/password login happens in Discord.
 
 Keep the app open. Mobile operating systems may suspend it in the background or
 when the screen locks; continuous background operation is not implemented. After
